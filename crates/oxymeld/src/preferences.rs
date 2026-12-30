@@ -20,590 +20,513 @@
 //! The preferences; a port of `meld/preferences.py`.
 
 use crate::settings::settings;
-use crate::template::{self, TemplateCallbacks};
-use crate::ui::listwidget::{EditableList, ListParts};
-use glib::subclass::InitializingObject;
-use glib::value::FromValue;
-use glib::Properties;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gio, glib, CompositeTemplate};
+use crate::ui::listwidget::SettingsList;
+use adw::prelude::*;
+use glib::markup_escape_text;
+use gtk::{gdk, glib, pango};
 use oxymeld_core::i18n::tr;
 use pyre::filters::{FilterEntry, FilterType};
-use sourceview5::prelude::*;
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::RefCell;
+use std::rc::Rc;
 
-/// Call `f` whenever the contents of the list change.
-fn connect_model_changes<T: IsA<gtk::Widget>>(list: &T, model: &gtk::ListStore, f: fn(&T)) {
-    for signal in ["row-changed", "row-deleted", "row-inserted", "rows-reordered"] {
-        let weak = list.downgrade();
-        model.connect_local(signal, false, move |_| {
-            f(&weak.upgrade()?);
-            None
-        });
-    }
+/// The title of a row: a label without the colon that it has beside a widget.
+fn title(label: &str) -> &str {
+    label.trim_end_matches([':', '：']).trim_end()
 }
 
-/// Reads all rows.  None while a row is incomplete, as when one is moved with the mouse.
-fn rows<T>(
-    model: &gtk::ListStore,
-    read: impl Fn(&gtk::ListStore, &gtk::TreeIter) -> Option<T>,
-) -> Option<Vec<T>> {
-    let mut rows = Vec::new();
-    let mut complete = true;
-    model.foreach(|_, _, iter| {
-        match read(model, iter) {
-            Some(row) => rows.push(row),
-            None => complete = false,
-        }
-        !complete
-    });
-    complete.then_some(rows)
+fn page(title: &str, icon: &str, groups: &[adw::PreferencesGroup]) -> adw::PreferencesPage {
+    let page = adw::PreferencesPage::builder().title(title).icon_name(icon).build();
+    groups.iter().for_each(|group| page.add(group));
+    page
 }
 
-fn cell<T: for<'a> FromValue<'a> + 'static>(
-    model: &impl IsA<gtk::TreeModel>,
-    iter: &gtk::TreeIter,
-    column: i32,
-) -> Option<T> {
-    model.value(iter, column).get::<T>().ok()
+fn group(title: &str, rows: &[&gtk::Widget]) -> adw::PreferencesGroup {
+    let group = adw::PreferencesGroup::builder().title(markup_escape_text(title)).build();
+    rows.iter().for_each(|row| group.add(*row));
+    group
 }
 
-fn store(key: &str, value: glib::Variant) {
-    if let Err(error) = settings().set_value(key, &value) {
-        glib::g_warning!("oxymeld", "Cannot change the setting {key}: {error}");
-    }
+/// A row for a setting that is on or off
+fn switch(label: &str, key: &str) -> adw::SwitchRow {
+    let row = plain_switch(label);
+    settings().bind(key, &row, "active").build();
+    row
 }
 
-mod filter_list {
-    use super::*;
-
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/filter-list.ui")]
-    pub struct FilterList {
-        #[template_child]
-        pub treeview: TemplateChild<gtk::TreeView>,
-        #[template_child]
-        pub remove: TemplateChild<gtk::ToolButton>,
-        #[template_child]
-        pub move_up: TemplateChild<gtk::ToolButton>,
-        #[template_child]
-        pub move_down: TemplateChild<gtk::ToolButton>,
-        #[template_child]
-        pub pattern_column: TemplateChild<gtk::TreeViewColumn>,
-        #[template_child]
-        pub validity_renderer: TemplateChild<gtk::CellRendererPixbuf>,
-        /// The kind of the filters and the name of their setting
-        pub kind: OnceCell<(FilterType, &'static str)>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for FilterList {
-        const NAME: &'static str = "FilterList";
-        type Type = super::FilterList;
-        type ParentType = gtk::Box;
-
-        fn class_init(class: &mut Self::Class) {
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
-    }
-
-    impl ObjectImpl for FilterList {}
-    impl WidgetImpl for FilterList {}
-    impl BoxImpl for FilterList {}
-
-    impl TemplateCallbacks for FilterList {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            let obj = self.obj();
-            let model = obj.model()?;
-            let row = || model.iter_from_string(args[1].get().ok()?);
-            match handler {
-                "on_add_clicked" => {
-                    let (label, pattern) = (tr("label"), tr("pattern"));
-                    let entry: [(u32, &dyn ToValue); 4] =
-                        [(0, &label), (1, &false), (2, &pattern), (3, &true)];
-                    model.insert_with_values(None, &entry);
-                }
-                "on_remove_clicked" => obj.remove_selected_entry(),
-                "on_move_up_clicked" => obj.move_selected_entry(-1),
-                "on_move_down_clicked" => obj.move_selected_entry(1),
-                "on_name_edited" => model.set_value(&row()?, 0, &args[2]),
-                "on_cellrenderertoggle_toggled" => {
-                    let renderer: gtk::CellRendererToggle = args[0].get().ok()?;
-                    model.set_value(&row()?, 1, &(!renderer.is_active()).to_value());
-                }
-                "on_pattern_edited" => {
-                    let (row, text) = (row()?, args[2].get::<&str>().ok()?);
-                    // The original fails for a few patterns, such as `[]`, and ignores the input.
-                    let valid = FilterEntry::check_filter(text, self.kind.get()?.0);
-                    model.set_value(&row, 2, &args[2]);
-                    model.set_value(&row, 3, &valid.to_value());
-                }
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
+fn plain_switch(label: &str) -> adw::SwitchRow {
+    // Labels are not valid markup.
+    adw::SwitchRow::builder().title(title(label)).use_markup(false).use_underline(true).build()
 }
 
-glib::wrapper! {
-    /// The list of the file name filters or of the text filters.
-    pub struct FilterList(ObjectSubclass<filter_list::FilterList>)
-        @extends gtk::Box, gtk::Widget,
-        @implements gtk::Buildable, gtk::Orientable;
+/// A row for a setting that has one of the given values, each with the text shown for it.
+///
+/// If the setting has another value, that one can be chosen too.
+fn combo(label: &str, key: &str, choices: Vec<(glib::Variant, String)>) -> adw::ComboRow {
+    combo_row(label, key, choices, false)
 }
 
-impl EditableList for FilterList {
-    fn parts(&self) -> ListParts {
-        let imp = self.imp();
-        ListParts {
-            treeview: imp.treeview.get(),
-            remove: imp.remove.get(),
-            move_up: imp.move_up.get(),
-            move_down: imp.move_down.get(),
-        }
+/// As [`combo`], optionally with the chosen text below the title and not at the right
+fn combo_row(
+    label: &str,
+    key: &str,
+    mut choices: Vec<(glib::Variant, String)>,
+    use_subtitle: bool,
+) -> adw::ComboRow {
+    let stored = settings().value(key);
+    if !choices.iter().any(|(value, _)| *value == stored) {
+        let text = stored.str().map_or_else(|| stored.print(false).into(), str::to_owned);
+        choices.push((stored, text));
     }
+    let (values, labels): (Vec<_>, Vec<_>) = choices.into_iter().unzip();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    let row = adw::ComboRow::builder()
+        .title(title(label))
+        .use_markup(false)
+        .use_underline(true)
+        // Has no effect on a model that is there already
+        .use_subtitle(use_subtitle)
+        .model(&gtk::StringList::new(&labels))
+        .build();
+    let choices = values.clone();
+    settings()
+        .bind(key, &row, "selected")
+        .mapping(move |value, _| {
+            let position = values.iter().position(|v| v == value).map(|i| i as u32);
+            // The row ignores an invalid position.
+            Some(position.unwrap_or(gtk::INVALID_LIST_POSITION).to_value())
+        })
+        .set_mapping(move |selected, _| choices.get(selected.get::<u32>().ok()? as usize).cloned())
+        .build();
+    row
 }
 
-impl FilterList {
-    pub fn new(filter_type: FilterType, key: &'static str) -> Self {
-        let list: Self = glib::Object::new();
-        let imp = list.imp();
-        let _ = imp.kind.set((filter_type, key));
-        let renderer = imp.validity_renderer.get();
-        gtk::prelude::TreeViewColumnExt::set_cell_data_func(
-            &imp.pattern_column.get(),
-            &renderer,
-            Some(Box::new(|_, renderer, model, iter| {
-                let valid = cell::<bool>(model, iter, 3).unwrap_or(false);
-                let icon = (!valid).then_some("dialog-warning-symbolic");
-                renderer.set_property("icon-name", icon);
-            })),
-        );
-        let Some(model) = list.model() else { return list };
-        let filters = settings().value(key).get::<Vec<(String, bool, String)>>();
-        for (label, active, pattern) in filters.unwrap_or_default() {
-            let filter = FilterEntry::new_from_gsetting((&label, active, &pattern), filter_type);
-            let valid = filter.filter.is_some();
-            let row: [(u32, &dyn ToValue); 4] =
-                [(0, &label), (1, &filter.active), (2, &pattern), (3, &valid)];
-            model.insert_with_values(None, &row);
-        }
-        connect_model_changes(&list, &model, Self::update_setting);
-        list.setup_sensitivity_handling();
-        list
-    }
-
-    fn update_setting(&self) {
-        let (Some(model), Some((_, key))) = (self.model(), self.imp().kind.get()) else { return };
-        let filters: Option<Vec<(String, bool, String)>> = rows(&model, |model, iter| {
-            Some((cell(model, iter, 0)?, cell(model, iter, 1)?, cell(model, iter, 2)?))
-        });
-        if let Some(filters) = filters {
-            store(key, filters.to_variant());
-        }
-    }
+/// Let a widget be used only while a setting is on, or off.
+///
+/// To be called after the widget has been bound to its own setting, since that binding also
+/// changes whether it can be used.
+fn enable_with(key: &str, enabled: bool, widget: &impl IsA<gtk::Widget>) {
+    let (settings, widget) = (settings(), widget.upcast_ref::<gtk::Widget>());
+    let binding = settings.bind(key, widget, "sensitive").get_only();
+    if enabled { binding } else { binding.invert_boolean() }.build();
 }
 
-mod column_list {
-    use super::*;
+fn editor_page() -> adw::PreferencesPage {
+    let font_dialog = gtk::FontDialog::new();
+    let font_button = gtk::FontDialogButton::builder()
+        .dialog(&font_dialog)
+        .use_font(true)
+        .valign(gtk::Align::Center)
+        .build();
+    settings()
+        .bind("custom-font", &font_button, "font-desc")
+        .mapping(|font, _| Some(pango::FontDescription::from_string(font.str()?).to_value()))
+        .set_mapping(|font, _| {
+            Some(font.get::<pango::FontDescription>().ok()?.to_str().to_variant())
+        })
+        .build();
+    let font = adw::ActionRow::builder()
+        .title(title(&tr("_Editor font:")))
+        .use_markup(false)
+        .use_underline(true)
+        .activatable_widget(&font_button)
+        .build();
+    font.add_suffix(&font_button);
+    enable_with("use-system-font", false, &font);
 
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/column-list.ui")]
-    pub struct ColumnList {
-        #[template_child]
-        pub treeview: TemplateChild<gtk::TreeView>,
-        #[template_child]
-        pub remove: TemplateChild<gtk::ToolButton>,
-        #[template_child]
-        pub move_up: TemplateChild<gtk::ToolButton>,
-        #[template_child]
-        pub move_down: TemplateChild<gtk::ToolButton>,
-    }
+    let tab_width = adw::SpinRow::with_range(1.0, 8.0, 1.0);
+    tab_width.set_title(title(&tr("_Tab width:")));
+    tab_width.set_use_underline(true);
+    settings().bind("indent-width", &tab_width, "value").build();
 
-    #[glib::object_subclass]
-    impl ObjectSubclass for ColumnList {
-        const NAME: &'static str = "ColumnList";
-        type Type = super::ColumnList;
-        type ParentType = gtk::Box;
+    let [wrap, wrap_words] = wrap_mode();
 
-        fn class_init(class: &mut Self::Class) {
-            template::bind::<Self>(class);
-        }
+    let manager = sourceview5::StyleSchemeManager::default();
+    let schemes = manager.scheme_ids().into_iter();
+    let schemes = schemes.filter_map(|id| Some((id.to_variant(), manager.scheme(&id)?.name())));
+    let schemes = schemes.map(|(id, name)| (id, name.into())).collect();
 
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
-    }
+    let editor_command = adw::EntryRow::builder()
+        .title(title(&tr("Edito_r command:")))
+        .use_markup(false)
+        .use_underline(true)
+        .build();
+    settings().bind("custom-editor-command", &editor_command, "text").build();
+    enable_with("use-system-editor", false, &editor_command);
 
-    impl ObjectImpl for ColumnList {}
-    impl WidgetImpl for ColumnList {}
-    impl BoxImpl for ColumnList {}
-
-    impl TemplateCallbacks for ColumnList {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            let obj = self.obj();
-            match handler {
-                "on_move_up_clicked" => obj.move_selected_entry(-1),
-                "on_move_down_clicked" => obj.move_selected_entry(1),
-                "on_cellrenderertoggle_toggled" => {
-                    let renderer: gtk::CellRendererToggle = args[0].get().ok()?;
-                    let model = obj.model()?;
-                    let row = model.iter_from_string(args[1].get().ok()?)?;
-                    model.set_value(&row, 0, &(!renderer.is_active()).to_value());
-                }
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
+    let maps = [
+        ("chunkmap", tr("Simple change map")),
+        ("compact-sourcemap", tr("Compact source map")),
+        ("full-sourcemap", tr("Full source map")),
+    ];
+    let maps = maps.map(|(value, label)| (value.to_variant(), label)).into();
+    page(
+        &tr("Editor"),
+        "document-edit-symbolic",
+        &[
+            group(
+                &tr("Font"),
+                &[
+                    switch(&tr("_Use the system fixed width font"), "use-system-font").upcast_ref(),
+                    font.upcast_ref(),
+                ],
+            ),
+            group(
+                &tr("Display"),
+                &[
+                    tab_width.upcast_ref(),
+                    switch(&tr("_Insert spaces instead of tabs"), "insert-spaces-instead-of-tabs")
+                        .upcast_ref(),
+                    wrap.upcast_ref(),
+                    wrap_words.upcast_ref(),
+                    switch(&tr("Highlight _current line"), "highlight-current-line").upcast_ref(),
+                    switch(&tr("Show _line numbers"), "show-line-numbers").upcast_ref(),
+                    switch(&tr("Show w_hitespace"), "enable-space-drawer").upcast_ref(),
+                    switch(&tr("Prefer dark theme"), "prefer-dark-theme").upcast_ref(),
+                    switch(&tr("Use s_yntax highlighting"), "highlight-syntax").upcast_ref(),
+                    combo(&tr("Syntax highlighting color scheme:"), "style-scheme", schemes)
+                        .upcast_ref(),
+                ],
+            ),
+            group(
+                &tr("Code Overview"),
+                &[
+                    switch(&tr("Show overview map"), "show-overview-map").upcast_ref(),
+                    combo(&tr("Overview map style:"), "overview-map-style", maps).upcast_ref(),
+                ],
+            ),
+            group(
+                &tr("External Editor"),
+                &[
+                    switch(&tr("Use _default system editor"), "use-system-editor").upcast_ref(),
+                    editor_command.upcast_ref(),
+                ],
+            ),
+        ],
+    )
 }
 
-glib::wrapper! {
-    /// The list of the columns of folder comparisons.
-    pub struct ColumnList(ObjectSubclass<column_list::ColumnList>)
-        @extends gtk::Box, gtk::Widget,
-        @implements gtk::Buildable, gtk::Orientable;
-}
+/// Two rows for one setting
+fn wrap_mode() -> [adw::SwitchRow; 2] {
+    /// Meaning of the values of the setting
+    const NONE: i32 = 0;
+    const CHAR: i32 = 1;
+    const WORD: i32 = 2;
+    const KEY: &str = "wrap-mode";
 
-impl EditableList for ColumnList {
-    fn parts(&self) -> ListParts {
-        let imp = self.imp();
-        ListParts {
-            treeview: imp.treeview.get(),
-            remove: imp.remove.get(),
-            move_up: imp.move_up.get(),
-            move_down: imp.move_down.get(),
-        }
-    }
-}
-
-impl Default for ColumnList {
-    fn default() -> Self {
-        let list: Self = glib::Object::new();
-        let Some(model) = list.model() else { return list };
-        let stored = settings().value(Self::KEY).get::<Vec<(String, bool)>>().unwrap_or_default();
-        // The last one counts if a name is there twice.
-        let position = |name: &str| stored.iter().rposition(|(n, _)| n == name);
-        let mut columns = [
-            ("size", tr("Size")),
-            ("modification time", tr("Modification time")),
-            ("iso-time", tr("Modification time (ISO)")),
-            ("permissions", tr("Permissions")),
-        ];
-        // Columns that are not in the setting: hidden, at the end
-        let end = columns.len();
-        columns.sort_by_key(|(name, _)| position(name).unwrap_or(end));
-        for (name, label) in &columns {
-            let visible = position(name).is_some_and(|i| stored[i].1);
-            let row: [(u32, &dyn ToValue); 3] = [(0, &visible), (1, name), (2, label)];
-            model.insert_with_values(None, &row);
-        }
-        connect_model_changes(&list, &model, Self::update_setting);
-        list.setup_sensitivity_handling();
-        list
-    }
-}
-
-impl ColumnList {
-    const KEY: &'static str = "folder-columns";
-
-    fn update_setting(&self) {
-        let Some(model) = self.model() else { return };
-        let columns: Option<Vec<(String, bool)>> =
-            rows(&model, |model, iter| Some((cell(model, iter, 1)?, cell(model, iter, 0)?)));
-        if let Some(columns) = columns {
-            store(Self::KEY, columns.to_variant());
-        }
-    }
-}
-
-/// Select the row that has the value of the setting, or else the first one.
-fn select_value<T: for<'a> FromValue<'a> + PartialEq + 'static>(combo: &gtk::ComboBox) {
-    let Some(model) = combo.model() else { return };
-    let column: i32 = combo.property("gsettings-column");
-    let value: T = combo.property("gsettings-value");
-    let mut index = 0;
-    model.foreach(|model, path, iter| {
-        let found = cell::<T>(model, iter, column).is_some_and(|v| v == value);
-        if found {
-            index = path.indices()[0];
-        }
-        found
-    });
-    if combo.active() != Some(index as u32) {
-        combo.set_active(Some(index as u32));
-    }
-}
-
-fn store_selection(combo: &gtk::ComboBox) {
-    if let (Some(model), Some(iter)) = (combo.model(), combo.active_iter()) {
-        let column = combo.property("gsettings-column");
-        combo.set_property_from_value("gsettings-value", &model.value(&iter, column));
-    }
-}
-
-/// Defines a combo box for a setting of the given type.
-macro_rules! gsettings_combo_box {
-    ($name:ident, $module:ident, $type:ty) => {
-        mod $module {
-            use super::*;
-
-            #[derive(Default, Properties)]
-            #[properties(wrapper_type = super::$name)]
-            pub struct $name {
-                /// The column of the model that contains the values
-                #[property(get, set)]
-                gsettings_column: Cell<i32>,
-                #[property(get, set)]
-                gsettings_value: RefCell<$type>,
-            }
-
-            #[glib::object_subclass]
-            impl ObjectSubclass for $name {
-                const NAME: &'static str = stringify!($name);
-                type Type = super::$name;
-                type ParentType = gtk::ComboBox;
-
-                fn class_init(class: &mut Self::Class) {
-                }
-            }
-
-            #[glib::derived_properties]
-            impl ObjectImpl for $name {
-                fn constructed(&self) {
-                    self.parent_constructed();
-                    let obj = self.obj();
-                    obj.connect_gsettings_value_notify(|o| select_value::<$type>(o.upcast_ref()));
-                    obj.connect_active_notify(|o| store_selection(o.upcast_ref()));
-                }
-            }
-            impl WidgetImpl for $name {}
-            impl ContainerImpl for $name {}
-            impl BinImpl for $name {}
-            crate::subclassable!($name: gtk::ComboBox);
-        }
-
-        glib::wrapper! {
-            pub struct $name(ObjectSubclass<$module::$name>)
-                @extends gtk::ComboBox, gtk::Widget,
-                @implements gtk::Buildable, gtk::CellLayout, gtk::CellEditable;
+    let wrap = plain_switch(&tr("Enable text _wrapping"));
+    let words = plain_switch(&tr("Do not _split words over two lines"));
+    wrap.bind_property("active", &words, "sensitive").sync_create().build();
+    let mode = settings().enum_(KEY);
+    wrap.set_active(mode != NONE);
+    words.set_active(mode == WORD);
+    let weak = (wrap.downgrade(), words.downgrade());
+    let store = move |_: &adw::SwitchRow| {
+        let (Some(wrap), Some(words)) = (weak.0.upgrade(), weak.1.upgrade()) else { return };
+        let mode = match (wrap.is_active(), words.is_active()) {
+            (false, _) => NONE,
+            (true, false) => CHAR,
+            (true, true) => WORD,
+        };
+        if let Err(error) = settings().set_enum(KEY, mode) {
+            glib::g_warning!("oxymeld", "Cannot change the setting {KEY}: {error}");
         }
     };
+    wrap.connect_active_notify(store.clone());
+    words.connect_active_notify(store);
+    [wrap, words]
 }
 
-gsettings_combo_box!(GSettingsIntComboBox, int_combo_box, i32);
-gsettings_combo_box!(GSettingsBoolComboBox, bool_combo_box, bool);
-gsettings_combo_box!(GSettingsStringComboBox, string_combo_box, String);
-
-/// Meaning of the values of the setting `wrap-mode`
-const WRAP_NONE: i32 = 0;
-const WRAP_CHAR: i32 = 1;
-const WRAP_WORD: i32 = 2;
-
-mod dialog {
-    use super::*;
-
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/preferences.ui")]
-    pub struct PreferencesDialog {
-        #[template_child]
-        pub checkbutton_break_commit_lines: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_default_font: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_folder_filter_text: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_highlight_current_line: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_ignore_blank_lines: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_ignore_symlinks: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_prefer_dark_theme: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_shallow_compare: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_show_commit_margin: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_show_line_numbers: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_show_overview_map: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_show_whitespace: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_spaces_instead_of_tabs: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_use_syntax_highlighting: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_wrap_text: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub checkbutton_wrap_word: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub column_list_vbox: TemplateChild<gtk::Box>,
-        #[template_child]
-        pub combo_file_order: TemplateChild<GSettingsBoolComboBox>,
-        #[template_child]
-        pub combo_merge_order: TemplateChild<GSettingsStringComboBox>,
-        #[template_child]
-        pub combo_overview_map: TemplateChild<GSettingsStringComboBox>,
-        #[template_child]
-        pub combo_timestamp: TemplateChild<GSettingsIntComboBox>,
-        #[template_child]
-        pub combobox_style_scheme: TemplateChild<GSettingsStringComboBox>,
-        #[template_child]
-        pub custom_edit_command_entry: TemplateChild<gtk::Entry>,
-        #[template_child]
-        pub file_filters_vbox: TemplateChild<gtk::Box>,
-        #[template_child]
-        pub fontpicker: TemplateChild<gtk::FontButton>,
-        #[template_child]
-        pub spinbutton_commit_margin: TemplateChild<gtk::SpinButton>,
-        #[template_child]
-        pub spinbutton_tabsize: TemplateChild<gtk::SpinButton>,
-        #[template_child]
-        pub syntaxschemestore: TemplateChild<gtk::ListStore>,
-        #[template_child]
-        pub system_editor_checkbutton: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub text_filters_vbox: TemplateChild<gtk::Box>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for PreferencesDialog {
-        const NAME: &'static str = "PreferencesDialog";
-        type Type = super::PreferencesDialog;
-        type ParentType = gtk::Dialog;
-
-        fn class_init(class: &mut Self::Class) {
-            GSettingsIntComboBox::ensure_type();
-            GSettingsBoolComboBox::ensure_type();
-            GSettingsStringComboBox::ensure_type();
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
-    }
-
-    impl ObjectImpl for PreferencesDialog {}
-    impl WidgetImpl for PreferencesDialog {}
-    impl WindowImpl for PreferencesDialog {}
-    impl DialogImpl for PreferencesDialog {}
-
-    impl TemplateCallbacks for PreferencesDialog {
-        fn callback(&self, handler: &str, _: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_checkbutton_wrap_text_toggled" => {
-                    let mode = if !self.checkbutton_wrap_text.is_active() {
-                        WRAP_NONE
-                    } else if self.checkbutton_wrap_word.is_active() {
-                        WRAP_WORD
-                    } else {
-                        WRAP_CHAR
-                    };
-                    if let Err(error) = settings().set_enum("wrap-mode", mode) {
-                        glib::g_warning!("oxymeld", "Cannot change the setting wrap-mode: {error}");
-                    }
-                }
-                // Nothing uses the dialog after this.
-                "on_response" => unsafe { self.obj().destroy() },
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
-
-    impl PreferencesDialog {
-        pub fn set_up(&self) {
-            let settings = settings();
-            let bind = |key: &str, widget: &gtk::Widget, property: &str| {
-                settings.bind(key, widget, property).flags(gio::SettingsBindFlags::DEFAULT).build();
-            };
-            for (key, button) in [
-                ("use-system-font", &self.checkbutton_default_font),
-                ("insert-spaces-instead-of-tabs", &self.checkbutton_spaces_instead_of_tabs),
-                ("highlight-current-line", &self.checkbutton_highlight_current_line),
-                ("show-line-numbers", &self.checkbutton_show_line_numbers),
-                ("prefer-dark-theme", &self.checkbutton_prefer_dark_theme),
-                ("highlight-syntax", &self.checkbutton_use_syntax_highlighting),
-                ("enable-space-drawer", &self.checkbutton_show_whitespace),
-                ("use-system-editor", &self.system_editor_checkbutton),
-                ("folder-shallow-comparison", &self.checkbutton_shallow_compare),
-                ("folder-filter-text", &self.checkbutton_folder_filter_text),
-                ("folder-ignore-symlinks", &self.checkbutton_ignore_symlinks),
-                ("vc-show-commit-margin", &self.checkbutton_show_commit_margin),
-                ("show-overview-map", &self.checkbutton_show_overview_map),
-                ("vc-break-commit-message", &self.checkbutton_break_commit_lines),
-                ("ignore-blank-lines", &self.checkbutton_ignore_blank_lines),
-            ] {
-                bind(key, button.upcast_ref(), "active");
-            }
-            bind("custom-font", self.fontpicker.upcast_ref(), "font");
-            bind("indent-width", self.spinbutton_tabsize.upcast_ref(), "value");
-            bind("vc-commit-margin", self.spinbutton_commit_margin.upcast_ref(), "value");
-            bind("custom-editor-command", self.custom_edit_command_entry.upcast_ref(), "text");
-            // Sensitivity bindings must come after value bindings, or the key writability in
-            // gsettings overrides manual sensitivity setting.
-            let margin = "vc-show-commit-margin";
-            bind(margin, self.spinbutton_commit_margin.upcast_ref(), "sensitive");
-            bind(margin, self.checkbutton_break_commit_lines.upcast_ref(), "sensitive");
-            let inverted: [(&str, &gtk::Widget); 3] = [
-                ("use-system-editor", self.custom_edit_command_entry.upcast_ref()),
-                ("use-system-font", self.fontpicker.upcast_ref()),
-                ("folder-shallow-comparison", self.checkbutton_folder_filter_text.upcast_ref()),
-            ];
-            for (key, widget) in inverted {
-                settings.bind(key, widget, "sensitive").invert_boolean().build();
-            }
-
-            self.checkbutton_wrap_text
-                .bind_property("active", &*self.checkbutton_wrap_word, "sensitive")
-                .build();
-            let wrap_mode = settings.enum_("wrap-mode");
-            self.checkbutton_wrap_text.set_active(wrap_mode != WRAP_NONE);
-            self.checkbutton_wrap_word.set_active(wrap_mode == WRAP_WORD);
-
-            let filters = FilterList::new(FilterType::Shell, "filename-filters");
-            self.file_filters_vbox.pack_start(&filters, true, true, 0);
-            let filters = FilterList::new(FilterType::Regex, "text-filters");
-            self.text_filters_vbox.pack_start(&filters, true, true, 0);
-            self.column_list_vbox.pack_start(&ColumnList::default(), true, true, 0);
-
-            let value = "gsettings-value";
-            bind("folder-time-resolution", self.combo_timestamp.upcast_ref(), value);
-            bind("vc-left-is-local", self.combo_file_order.upcast_ref(), value);
-            bind("overview-map-style", self.combo_overview_map.upcast_ref(), value);
-            bind("vc-merge-file-order", self.combo_merge_order.upcast_ref(), value);
-
-            if let Some(manager) = sourceview5::StyleSchemeManager::default() {
-                for id in manager.scheme_ids() {
-                    let Some(scheme) = manager.scheme(&id) else { continue };
-                    let row: [(u32, &dyn ToValue); 2] = [(0, &id), (1, &scheme.name())];
-                    self.syntaxschemestore.insert_with_values(None, &row);
-                }
-            }
-            bind("style-scheme", self.combobox_style_scheme.upcast_ref(), value);
-        }
-    }
+fn folder_page() -> adw::PreferencesPage {
+    let shallow = "folder-shallow-comparison";
+    let resolutions = [
+        (1, tr("1ns (ext4)")),
+        (100, tr("100ns (NTFS)")),
+        (1_000_000_000, tr("1s (ext2/ext3)")),
+        (2_000_000_000, tr("2s (VFAT)")),
+        (-1, tr("Ignore timestamp")),
+    ];
+    let resolutions = resolutions.map(|(value, label)| (value.to_variant(), label)).into();
+    let filter = switch(&tr("Apply text filters during folder comparisons"), "folder-filter-text");
+    filter.set_subtitle(&tr(
+        "Note: enabling text filters may make comparing large files much slower",
+    ));
+    filter.set_subtitle_lines(0);
+    enable_with(shallow, false, &filter);
+    page(
+        &tr("Folder Comparisons"),
+        "folder-symbolic",
+        &[
+            group(
+                &tr("Shallow Comparison"),
+                &[
+                    switch(&tr("C_ompare files based only on size and timestamp"), shallow)
+                        .upcast_ref(),
+                    combo(&tr("_Timestamp resolution:"), "folder-time-resolution", resolutions)
+                        .upcast_ref(),
+                    filter.upcast_ref(),
+                ],
+            ),
+            group(
+                &tr("Symbolic Links"),
+                &[switch(&tr("Ignore symbolic links"), "folder-ignore-symlinks").upcast_ref()],
+            ),
+            group(&tr("Visible Columns"), &[column_list().upcast_ref()]),
+        ],
+    )
 }
 
-glib::wrapper! {
-    pub struct PreferencesDialog(ObjectSubclass<dialog::PreferencesDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Widget,
-        @implements gtk::Buildable;
+/// The list of the columns of folder comparisons
+fn column_list() -> SettingsList {
+    const KEY: &str = "folder-columns";
+    let stored = settings().value(KEY).get::<Vec<(String, bool)>>().unwrap_or_default();
+    // The last one counts if a name is there twice.
+    let position = |name: &str| stored.iter().rposition(|(n, _)| n == name);
+    let mut columns = [
+        ("size", tr("Size")),
+        ("modification time", tr("Modification time")),
+        ("iso-time", tr("Modification time (ISO)")),
+        ("permissions", tr("Permissions")),
+    ];
+    // Columns that are not in the setting: hidden, at the end
+    let end = stored.len();
+    columns.sort_by_key(|(name, _)| position(name).unwrap_or(end));
+    let list = SettingsList::new(KEY);
+    for (name, label) in columns {
+        let visible = position(name).is_some_and(|i| stored[i].1);
+        let button = gtk::CheckButton::builder().label(label).active(visible).hexpand(true).build();
+        store_when_toggled(&button, &list);
+        let content = button.clone();
+        list.push(&content, move || (name, button.is_active()).to_variant(), None);
+    }
+    list
 }
 
-impl PreferencesDialog {
-    pub fn new(parent: Option<&gtk::Window>) -> Self {
-        let dialog: Self = glib::Object::builder().property("transient-for", parent).build();
-        dialog.imp().set_up();
-        dialog.show();
-        dialog
+fn store_when_toggled(button: &gtk::CheckButton, list: &SettingsList) {
+    let weak = list.downgrade();
+    button.connect_toggled(move |_| {
+        if let Some(list) = weak.upgrade() {
+            list.store();
+        }
+    });
+}
+
+fn version_control_page() -> adw::PreferencesPage {
+    let margin = "vc-show-commit-margin";
+    let order = [
+        (false, tr("Left is remote, right is local")),
+        (true, tr("Left is local, right is remote")),
+    ];
+    let order = order.map(|(value, label)| (value.to_variant(), label)).into();
+    let merge_order = [
+        ("remote-merge-local", tr("Remote, merge, local")),
+        ("local-merge-remote", tr("Local, merge, remote")),
+    ];
+    let merge_order = merge_order.map(|(value, label)| (value.to_variant(), label)).into();
+
+    // The texts are too long to be shown at the right.
+    let order =
+        combo_row(&tr("_Order when comparing file revisions:"), "vc-left-is-local", order, true);
+    let merge_order =
+        combo_row(&tr("Order when _merging files:"), "vc-merge-file-order", merge_order, true);
+
+    let show_margin = gtk::Switch::builder().valign(gtk::Align::Center).build();
+    settings().bind(margin, &show_margin, "active").build();
+    let column = gtk::SpinButton::with_range(70.0, 120.0, 1.0);
+    column.set_valign(gtk::Align::Center);
+    settings().bind("vc-commit-margin", &column, "value").build();
+    enable_with(margin, true, &column);
+    let margin_row = adw::ActionRow::builder()
+        .title(title(&tr("Show _right margin at:")))
+        .use_markup(false)
+        .use_underline(true)
+        .activatable_widget(&show_margin)
+        .build();
+    margin_row.add_suffix(&column);
+    margin_row.add_suffix(&show_margin);
+
+    let break_lines = switch(
+        &tr("Automatically _break lines at right margin on commit"),
+        "vc-break-commit-message",
+    );
+    enable_with(margin, true, &break_lines);
+    page(
+        &tr("Version Control"),
+        "vc-push-symbolic",
+        &[
+            group(&tr("Version Comparisons"), &[order.upcast_ref(), merge_order.upcast_ref()]),
+            group(&tr("Commit Messages"), &[margin_row.upcast_ref(), break_lines.upcast_ref()]),
+        ],
+    )
+}
+
+/// An entry whose text is taken over when the user has finished, not with each key.  Escape
+/// restores it.  Returns also the text that is valid at the moment.
+fn cell(label: &str, text: &str, edited: impl Fn() + 'static) -> (gtk::Entry, Rc<RefCell<String>>) {
+    let entry = gtk::Entry::builder().text(text).placeholder_text(label).build();
+    entry.update_property(&[gtk::accessible::Property::Label(label)]);
+    let valid = Rc::new(RefCell::new(text.to_owned()));
+    let current = valid.clone();
+    let finish = Rc::new(move |entry: &gtk::Entry| {
+        if entry.text() != *current.borrow() {
+            current.replace(entry.text().into());
+            edited();
+        }
+    });
+    let finished = finish.clone();
+    entry.connect_activate(move |entry| finished(entry));
+    let focus = gtk::EventControllerFocus::new();
+    focus.connect_leave(move |focus| {
+        if let Some(entry) = focus.widget().and_downcast::<gtk::Entry>() {
+            finish(&entry);
+        }
+    });
+    entry.add_controller(focus);
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let old = valid.clone();
+    keys.connect_key_pressed(move |keys, key, _, _| {
+        let entry = keys.widget().and_downcast::<gtk::Entry>();
+        match entry.filter(|e| key == gdk::Key::Escape && e.text() != *old.borrow()) {
+            Some(entry) => {
+                entry.set_text(&old.borrow());
+                glib::Propagation::Stop
+            }
+            None => glib::Propagation::Proceed,
+        }
+    });
+    entry.add_controller(keys);
+    (entry, valid)
+}
+
+/// Add a row for a filter.  Returns the entry with its name.
+fn add_filter(
+    list: &SettingsList,
+    kind: FilterType,
+    (label, active, pattern): (&str, bool, &str),
+) -> gtk::Entry {
+    let button = gtk::CheckButton::builder().active(active).tooltip_text(tr("Active")).build();
+    store_when_toggled(&button, list);
+    let store = || {
+        let weak = list.downgrade();
+        move || {
+            if let Some(list) = weak.upgrade() {
+                list.store();
+            }
+        }
+    };
+    let (name_entry, name) = cell(&tr("Name"), label, store());
+    name_entry.set_width_chars(17);
+    name_entry.set_max_width_chars(17);
+    let (pattern_entry, pattern) = cell(&tr("Pattern"), pattern, store());
+    pattern_entry.set_hexpand(true);
+    let weak = button.downgrade();
+    let show_validity = move |entry: &gtk::Entry| {
+        // The original fails for a few patterns, such as `[]`, and ignores the input.
+        let valid = FilterEntry::check_filter(&entry.text(), kind);
+        entry.set_secondary_icon_name((!valid).then_some("dialog-warning-symbolic"));
+        if let Some(button) = weak.upgrade() {
+            button.set_sensitive(valid);
+        }
+    };
+    show_validity(&pattern_entry);
+    pattern_entry.connect_changed(show_validity);
+
+    let content = gtk::Box::builder().spacing(6).hexpand(true).build();
+    content.append(&button);
+    content.append(&name_entry);
+    content.append(&pattern_entry);
+    let value = move || (&*name.borrow(), button.is_active(), &*pattern.borrow()).to_variant();
+    list.push(&content, value, Some(&tr("Remove selected filter")));
+    name_entry
+}
+
+/// The list of the file name filters or of the text filters
+fn filter_group(
+    title: &str,
+    description: &str,
+    key: &'static str,
+    kind: FilterType,
+) -> adw::PreferencesGroup {
+    let list = SettingsList::new(key);
+    let filters = settings().value(key).get::<Vec<(String, bool, String)>>();
+    for (label, active, pattern) in filters.unwrap_or_default() {
+        let filter = FilterEntry::new_from_gsetting((&label, active, &pattern), kind);
+        add_filter(&list, kind, (&label, filter.active, &pattern));
+    }
+    let add = gtk::Button::builder()
+        .icon_name("list-add-symbolic")
+        .tooltip_text(tr("Add new filter"))
+        .valign(gtk::Align::Center)
+        .css_classes(["flat"])
+        .build();
+    let weak = list.downgrade();
+    add.connect_clicked(move |_| {
+        if let Some(list) = weak.upgrade() {
+            let name = add_filter(&list, kind, (&tr("label"), false, &tr("pattern")));
+            list.store();
+            name.grab_focus();
+        }
+    });
+    let group = group(title, &[list.upcast_ref()]);
+    group.set_description(Some(&markup_escape_text(description)));
+    group.set_header_suffix(Some(&add));
+    group
+}
+
+/// The dialog, which must still be presented.
+pub fn dialog() -> adw::PreferencesDialog {
+    let dialog = adw::PreferencesDialog::builder()
+        .title(tr("Preferences"))
+        .search_enabled(true)
+        .content_width(960)
+        .content_height(700)
+        .build();
+    dialog.add(&editor_page());
+    dialog.add(&folder_page());
+    dialog.add(&version_control_page());
+    dialog.add(&page(
+        &tr("File Filters"),
+        "edit-find-symbolic",
+        &[filter_group(
+            &tr("Filename filters"),
+            &tr("When performing directory comparisons, you may filter out files and directories \
+                by name. Each pattern is a list of shell style wildcards separated by spaces."),
+            "filename-filters",
+            FilterType::Shell,
+        )],
+    ));
+    dialog.add(&page(
+        &tr("Text Filters"),
+        "edit-find-replace-symbolic",
+        &[
+            group(
+                &tr("Change trimming"),
+                &[switch(
+                    &tr("Trim blank line differences from the start and end of changes"),
+                    "ignore-blank-lines",
+                )
+                .upcast_ref()],
+            ),
+            filter_group(
+                &tr("Text filters"),
+                &tr("When performing file comparisons, you may ignore certain types of changes. \
+                    Each pattern here is a python regular expression which replaces matching \
+                    text with the empty string before comparison is performed. If the expression \
+                    contains groups, only the groups are replaced. See the user manual for more \
+                    details."),
+                "text-filters",
+                FilterType::Regex,
+            ),
+        ],
+    ));
+    dialog
+}
+
+/// Show the preferences, unless the window shows them already.
+pub fn show(parent: Option<&gtk::Window>) {
+    let window = parent.and_then(|p| p.downcast_ref::<adw::ApplicationWindow>());
+    let visible = window.and_then(|w| w.visible_dialog());
+    if !visible.is_some_and(|d| d.is::<adw::PreferencesDialog>()) {
+        dialog().present(parent);
     }
 }

@@ -19,150 +19,212 @@
 
 mod common;
 
-use gtk::glib;
-use gtk::prelude::*;
-use oxymeld::preferences::PreferencesDialog;
-use oxymeld::{settings, style};
+use adw::prelude::*;
+use gtk::{glib, pango};
+use oxymeld::ui::listwidget::SettingsList;
+use oxymeld::{preferences, settings, style};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 const SEEDS: u32 = 4;
 const OPERATIONS: u32 = 400;
 
-type Widgets = BTreeMap<String, gtk::Widget>;
+/// The names of the widgets of the original, and the titles of the rows
+const ROWS: [(&str, &str); 26] = [
+    ("checkbutton_break_commit_lines", "Automatically _break lines at right margin on commit"),
+    ("checkbutton_default_font", "_Use the system fixed width font"),
+    ("checkbutton_folder_filter_text", "Apply text filters during folder comparisons"),
+    ("checkbutton_highlight_current_line", "Highlight _current line"),
+    (
+        "checkbutton_ignore_blank_lines",
+        "Trim blank line differences from the start and end of changes",
+    ),
+    ("checkbutton_ignore_symlinks", "Ignore symbolic links"),
+    ("checkbutton_prefer_dark_theme", "Prefer dark theme"),
+    ("checkbutton_shallow_compare", "C_ompare files based only on size and timestamp"),
+    ("checkbutton_show_commit_margin", "Show _right margin at"),
+    ("checkbutton_show_line_numbers", "Show _line numbers"),
+    ("checkbutton_show_overview_map", "Show overview map"),
+    ("checkbutton_show_whitespace", "Show w_hitespace"),
+    ("checkbutton_spaces_instead_of_tabs", "_Insert spaces instead of tabs"),
+    ("checkbutton_use_syntax_highlighting", "Use s_yntax highlighting"),
+    ("checkbutton_wrap_text", "Enable text _wrapping"),
+    ("checkbutton_wrap_word", "Do not _split words over two lines"),
+    ("combo_file_order", "_Order when comparing file revisions"),
+    ("combo_merge_order", "Order when _merging files"),
+    ("combo_overview_map", "Overview map style"),
+    ("combo_timestamp", "_Timestamp resolution"),
+    ("combobox_style_scheme", "Syntax highlighting color scheme"),
+    ("custom_edit_command_entry", "Edito_r command"),
+    ("fontpicker", "_Editor font"),
+    ("spinbutton_commit_margin", "Show _right margin at"),
+    ("spinbutton_tabsize", "_Tab width"),
+    ("system_editor_checkbutton", "Use _default system editor"),
+];
+const LISTS: [&str; 3] = ["ColumnList0", "FilterList0", "FilterList1"];
 
-fn find(widget: &gtk::Widget, found: &mut Widgets) {
-    let kind = widget.type_().name();
-    if kind == "FilterList" || kind == "ColumnList" {
-        let number = found.keys().filter(|k| k.starts_with("FilterList")).count();
-        found.insert(format!("{kind}{number}"), widget.clone());
-        return;
+/// The widget and everything in it that has the given type
+fn find<T: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> Vec<T> {
+    let widget = widget.upcast_ref::<gtk::Widget>();
+    let mut found: Vec<T> = widget.clone().downcast().into_iter().collect();
+    let mut child = widget.first_child();
+    while let Some(widget) = child {
+        found.extend(find(&widget));
+        child = widget.next_sibling();
     }
-    let name = widget.dynamic_cast_ref::<gtk::Buildable>().and_then(|b| b.buildable_name());
-    if let Some(name) = name.filter(|n| !n.is_empty()) {
-        found.insert(name, widget.clone());
-    }
-    if let Some(container) = widget.downcast_ref::<gtk::Container>() {
-        let mut children = Vec::new();
-        container.forall(|child| children.push(child.clone()));
-        children.iter().for_each(|c| find(c, found));
-    }
-}
-
-fn list_parts(list: &gtk::Widget) -> Widgets {
-    let mut found = Widgets::new();
-    list.downcast_ref::<gtk::Container>()
-        .unwrap()
-        .children()
-        .iter()
-        .for_each(|c| find(c, &mut found));
     found
 }
 
-fn show(widgets: &Widgets, log: &RefCell<Vec<String>>) {
-    let mut log = log.borrow_mut();
-    for (name, w) in widgets {
-        let sensitive = w.get_sensitive() as i32;
-        if let Some(w) = w.downcast_ref::<gtk::ComboBox>() {
-            log.push(format!("{name} {}", w.active().map_or(-1, |i| i as i32)));
-        } else if let Some(w) = w.downcast_ref::<gtk::CheckButton>() {
-            log.push(format!("{name} {} {sensitive}", w.is_active() as i32));
-        } else if let Some(w) = w.downcast_ref::<gtk::SpinButton>() {
-            log.push(format!("{name} {} {sensitive}", w.value() as i32));
-        } else if let Some(w) = w.downcast_ref::<gtk::FontButton>() {
-            log.push(format!("{name} {} {sensitive}", w.font().unwrap()));
-        } else if let Some(w) = w.downcast_ref::<gtk::Entry>() {
-            log.push(format!("{name} {} {sensitive}", w.text()));
-        } else if name.starts_with("FilterList") || name.starts_with("ColumnList") {
-            let parts = list_parts(w);
-            let model = parts["treeview"].downcast_ref::<gtk::TreeView>().unwrap().model().unwrap();
-            model.foreach(|model, _, iter| {
-                let values = (0..model.n_columns()).map(|c| {
-                    let value = model.value(iter, c);
-                    match value.get::<bool>() {
-                        Ok(value) => (value as i32).to_string(),
-                        Err(_) => value.get().unwrap(),
-                    }
-                });
-                log.push(format!("{name} {}", values.collect::<Vec<_>>().join(" ")));
-                false
-            });
-            let s = ["remove", "move_up", "move_down"].map(|b| parts[b].get_sensitive() as i32);
-            log.push(format!("{name} {} {} {}", s[0], s[1], s[2]));
-        }
-    }
+fn find_one<T: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> T {
+    find(widget).into_iter().next().unwrap()
+}
+
+fn labels(row: &adw::ComboRow) -> Vec<String> {
+    let model = row.model().and_downcast::<gtk::StringList>().unwrap();
+    (0..model.n_items()).map(|i| model.string(i).unwrap().into()).collect()
 }
 
 struct Tester {
-    dialog: Option<PreferencesDialog>,
-    widgets: Widgets,
+    window: adw::ApplicationWindow,
+    dialog: Option<adw::PreferencesDialog>,
 }
 
 impl Tester {
-    fn get<T: IsA<gtk::Widget>>(&self, name: &str) -> T {
-        self.widgets[name].clone().downcast().unwrap()
+    fn new() -> Self {
+        let window = adw::ApplicationWindow::builder().build();
+        window.present();
+        Self { window, dialog: None }
+    }
+
+    fn dialog(&self) -> &adw::PreferencesDialog {
+        self.dialog.as_ref().unwrap()
+    }
+
+    fn row(&self, name: &str) -> adw::PreferencesRow {
+        let title = ROWS.iter().find(|(n, _)| *n == name).unwrap().1;
+        let mut rows = find::<adw::PreferencesRow>(self.dialog());
+        rows.retain(|r| r.title() == title);
+        assert_eq!(rows.len(), 1, "{title}");
+        rows.remove(0)
+    }
+
+    fn list(&self, name: &str) -> SettingsList {
+        find(self.dialog()).swap_remove(LISTS.iter().position(|n| *n == name).unwrap())
+    }
+
+    fn list_rows(&self, name: &str) -> Vec<gtk::ListBoxRow> {
+        find(&self.list(name))
+    }
+
+    fn show(&self, log: &RefCell<Vec<String>>) {
+        let mut log = log.borrow_mut();
+        for name in LISTS {
+            for row in self.list_rows(name) {
+                let check: gtk::CheckButton = find_one(&row);
+                let active = check.is_active() as i32;
+                log.push(match &find::<gtk::Entry>(&row)[..] {
+                    [] => format!("{name} {active} {}", check.label().unwrap()),
+                    [label, pattern] => {
+                        let valid = check.get_sensitive();
+                        assert_eq!(valid, pattern.secondary_icon_name().is_none());
+                        let (label, pattern) = (label.text(), pattern.text());
+                        format!("{name} {label} {active} {pattern} {}", valid as i32)
+                    }
+                    _ => panic!("{name}"),
+                });
+            }
+        }
+        for (name, _) in ROWS {
+            let row = self.row(name);
+            let sensitive = row.is_sensitive() as i32;
+            if let Some(row) = row.downcast_ref::<adw::ComboRow>() {
+                log.push(format!("{name} {}", labels(row)[row.selected() as usize]));
+            } else if let Some(row) = row.downcast_ref::<adw::EntryRow>() {
+                log.push(format!("{name} {} {sensitive}", row.text()));
+            } else if name.starts_with("spin") {
+                let button: gtk::SpinButton = find_one(&row);
+                log.push(format!("{name} {} {}", button.value(), button.is_sensitive() as i32));
+            } else if name == "fontpicker" {
+                let font = find_one::<gtk::FontDialogButton>(&row).font_desc().unwrap();
+                log.push(format!("{name} {font} {sensitive}"));
+            } else {
+                let switch: gtk::Switch = find_one(&row);
+                log.push(format!("{name} {} {sensitive}", switch.is_active() as i32));
+            }
+        }
     }
 
     fn run(&mut self, op: &[&str]) {
         match *op {
             ["open"] => {
-                let dialog = PreferencesDialog::new(None);
-                self.widgets.clear();
-                find(dialog.upcast_ref(), &mut self.widgets);
-                self.dialog = Some(dialog);
+                preferences::show(Some(self.window.upcast_ref()));
+                let dialog = self.window.visible_dialog().unwrap();
+                // Only one is shown.
+                preferences::show(Some(self.window.upcast_ref()));
+                assert_eq!(self.window.dialogs().n_items(), 1);
+                self.dialog = dialog.downcast().ok();
             }
             ["close"] => {
                 let dialog = self.dialog.take().unwrap();
+                assert!(dialog.close());
                 let weak = dialog.downgrade();
-                dialog.response(gtk::ResponseType::Close);
-                self.widgets.clear();
                 drop(dialog);
-                assert!(weak.upgrade().is_none(), "the dialog has not been freed");
+                common::wait_until(|| weak.upgrade().is_none());
             }
             ["set", key, value] => {
-                settings::settings()
-                    .set_value(key, &glib::Variant::parse(None, value).unwrap())
-                    .unwrap();
+                let value = glib::Variant::parse(None, value).unwrap();
+                settings::settings().set_value(key, &value).unwrap();
             }
             ["toggle", name] => {
-                let button: gtk::CheckButton = self.get(name);
-                button.set_active(!button.is_active());
+                let switch: gtk::Switch = find_one(&self.row(name));
+                switch.set_active(!switch.is_active());
             }
             ["value", name, value] => {
-                self.get::<gtk::SpinButton>(name).set_value(value.parse().unwrap())
+                let button: gtk::SpinButton = find_one(&self.row(name));
+                button.set_value(value.parse().unwrap());
             }
-            ["text", name, text] => self.get::<gtk::Entry>(name).set_text(text),
-            ["font", name, font] => self.get::<gtk::FontButton>(name).set_font(font),
-            ["active", name, index] => {
-                self.get::<gtk::ComboBox>(name).set_active(Some(index.parse().unwrap()));
+            ["text", name, text] => {
+                self.row(name).downcast::<adw::EntryRow>().unwrap().set_text(text);
             }
-            [op, name, ref args @ ..] => {
-                let parts = list_parts(&self.widgets[name]);
-                let view = parts["treeview"].downcast_ref::<gtk::TreeView>().unwrap();
-                match (op, args) {
-                    ("click", [button]) => {
-                        if parts[*button].get_sensitive() {
-                            parts[*button].emit_by_name::<()>("clicked", &[]);
-                        }
-                    }
-                    ("select", [row]) => {
-                        view.selection().select_path(&gtk::TreePath::from_string(row))
-                    }
-                    (_, [row, column, text @ ..]) => {
-                        let column = view.column(column.parse().unwrap()).unwrap();
-                        let cell = CellLayoutExt::cells(&column).pop().unwrap();
-                        let model = view.model().unwrap();
-                        let iter = model.iter_from_string(row).unwrap();
-                        column.cell_set_cell_data(&model, &iter, false, false);
-                        match text {
-                            [] => cell.emit_by_name::<()>("toggled", &[row]),
-                            text => cell.emit_by_name::<()>("edited", &[row, &text[0]]),
-                        }
-                    }
-                    _ => panic!("{op}"),
+            ["font", name, font] => {
+                let button: gtk::FontDialogButton = find_one(&self.row(name));
+                button.set_font_desc(&pango::FontDescription::from_string(font));
+            }
+            ["active", name, label] => {
+                let row: adw::ComboRow = self.row(name).downcast().unwrap();
+                row.set_selected(labels(&row).iter().position(|l| l == label).unwrap() as u32);
+            }
+            ["click", name, "add"] => {
+                let group = self.list(name).ancestor(adw::PreferencesGroup::static_type()).unwrap();
+                let group: adw::PreferencesGroup = group.downcast().unwrap();
+                find_one::<gtk::Button>(&group.header_suffix().unwrap()).emit_clicked();
+            }
+            ["click", name, button, row] => {
+                let tooltip = match button {
+                    "move_up" => "Move item up",
+                    "move_down" => "Move item down",
+                    _ => "Remove selected filter",
+                };
+                let row = &self.list_rows(name)[row.parse::<usize>().unwrap()];
+                let mut buttons = find::<gtk::Button>(row).into_iter();
+                let button = buttons.find(|b| b.tooltip_text().as_deref() == Some(tooltip));
+                let button = button.unwrap();
+                if button.get_sensitive() {
+                    button.emit_clicked();
                 }
+            }
+            ["cell-toggle", name, row, _] => {
+                let row = &self.list_rows(name)[row.parse::<usize>().unwrap()];
+                let button: gtk::CheckButton = find_one(row);
+                button.set_active(!button.is_active());
+            }
+            ["edit", name, row, column, text] => {
+                let row = &self.list_rows(name)[row.parse::<usize>().unwrap()];
+                let entry = &find::<gtk::Entry>(row)[column.parse::<usize>().unwrap() - 1];
+                entry.set_text(text);
+                entry.emit_activate();
             }
             _ => panic!("{op:?}"),
         }
@@ -183,14 +245,21 @@ fn original(seed: u32) -> std::process::Child {
 fn main() {
     common::init();
     let originals: Vec<_> = (0..SEEDS).map(original).collect();
+    gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
     oxymeld::register_resources().unwrap();
     style::add_search_path();
     settings::create_settings().unwrap();
     let s = settings::settings();
     let log = Rc::new(RefCell::new(Vec::new()));
     let changes = log.clone();
+    let keys = s.settings_schema().unwrap().list_keys();
+    let stored = keys.iter().map(|key| (key.to_string(), s.value(key).print(false)));
+    let stored = RefCell::new(stored.collect::<HashMap<_, _>>());
     let handler = s.connect_changed(None, move |s, key| {
-        changes.borrow_mut().push(format!("setting {key} {}", s.value(key).print(false)));
+        let value = s.value(key).print(false);
+        if stored.borrow_mut().insert(key.to_owned(), value.clone()).as_ref() != Some(&value) {
+            changes.borrow_mut().push(format!("setting {key} {value}"));
+        }
     });
     let mut lines = 0;
     let mut changed = 0;
@@ -198,7 +267,7 @@ fn main() {
         let output = python.wait_with_output().unwrap();
         assert!(output.status.success());
         let expected = String::from_utf8(output.stdout).unwrap();
-        let mut tester = Tester { dialog: None, widgets: Widgets::new() };
+        let mut tester = Tester::new();
         // Everything up to the next operation is what the last one did.
         for block in expected.split("\n>\t").map(|b| b.trim_start_matches(">\t")) {
             let mut expected = block.lines();
@@ -206,33 +275,49 @@ fn main() {
             let expected: Vec<_> = expected.collect();
             tester.run(&op);
             if op[0] != "close" {
-                show(&tester.widgets, &log);
+                tester.show(&log);
             }
             let got = log.take();
             if got != expected {
-                for (g, e) in got.iter().zip(&expected).filter(|(g, e)| g != e) {
-                    println!("got      {g}\nexpected {e}");
-                }
+                let added = got.iter().filter(|l| !expected.contains(&l.as_str()));
+                added.for_each(|line| println!("got      {line}"));
+                let missing = expected.iter().filter(|l| !got.iter().any(|g| g == **l));
+                missing.for_each(|line| println!("expected {line}"));
                 panic!("seed {seed}, {op:?}: {} and {} lines", got.len(), expected.len());
             }
             lines += got.len();
             changed += got.iter().filter(|l| l.starts_with("setting")).count();
         }
         tester.run(&["close"]);
+        tester.window.destroy();
         // The next one starts with the defaults again.
-        for key in s.settings_schema().unwrap().list_keys() {
-            s.reset(&key);
+        for key in &keys {
+            s.reset(key);
         }
         log.take();
     }
     s.disconnect(handler);
 
     // The original does not accept this input, since its check raises an exception.
-    let mut tester = Tester { dialog: None, widgets: Widgets::new() };
+    let mut tester = Tester::new();
     tester.run(&["open"]);
     tester.run(&["edit", "FilterList0", "0", "2", "[]"]);
-    show(&tester.widgets, &log);
+    tester.show(&log);
     assert!(log.borrow().contains(&"FilterList0 Backups 1 [] 0".to_owned()));
+    tester.run(&["close"]);
+
+    // Values that are not offered are kept, where the original stores the first one.
+    s.set_int("folder-time-resolution", 12345).unwrap();
+    s.set_string("style-scheme", "missing").unwrap();
+    tester.run(&["open"]);
+    log.take();
+    tester.show(&log);
+    for line in ["combo_timestamp 12345", "combobox_style_scheme missing"] {
+        assert!(log.borrow().iter().any(|l| l == line), "{line}");
+    }
+    tester.run(&["active", "combo_timestamp", "2s (VFAT)"]);
+    assert_eq!(s.int("folder-time-resolution"), 2_000_000_000);
+    assert_eq!(s.string("style-scheme"), "missing");
     println!(
         "{} operations: {changed} changes of settings, {lines} lines equal",
         SEEDS * OPERATIONS

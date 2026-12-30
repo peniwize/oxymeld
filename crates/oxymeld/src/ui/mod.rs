@@ -21,33 +21,11 @@ pub mod filebutton;
 pub mod fileicon;
 pub mod findbar;
 pub mod gtkutil;
-//PORT pub mod historyentry;
-//PORT pub mod listwidget;
+pub mod historyentry;
+pub mod listwidget;
 pub mod msgarea;
 pub mod pathlabel;
 pub mod recentselector;
 pub mod statusbar;
-//PORT pub mod textwrap;
-//PORT pub mod vcdialogs;
-//PORT-STUBS-BEGIN
-pub mod vcdialogs {
-    use std::ffi::OsString;
-    use std::path::PathBuf;
-    pub fn common_folder(files: &[PathBuf]) -> OsString {
-        files[0].parent().map(|p| p.as_os_str().to_owned()).unwrap_or_default()
-    }
-    pub fn describe_commit(_: &dyn oxymeld_vc::Vc, _: &[PathBuf]) -> String {
-        String::new()
-    }
-    pub async fn ask_push(_: &impl gtk::prelude::IsA<gtk::Widget>) -> bool {
-        true
-    }
-    pub async fn ask_commit(
-        _: &impl gtk::prelude::IsA<gtk::Widget>,
-        _: &str,
-        _: Option<&str>,
-    ) -> Option<String> {
-        Some("message".to_owned())
-    }
-}
-//PORT-STUBS-END
+pub mod textwrap;
+pub mod vcdialogs;

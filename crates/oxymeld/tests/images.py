@@ -40,10 +40,10 @@ for line in sys.stdin:
     doc = ImageDiff(len(files))
     doc.label_changed.connect(lambda doc, label, tooltip: print("label", label, "|", tooltip.replace("\n", "|")))
     doc.set_files(files)
-    for box, image in zip(doc.image_event_box, doc.image_main):
+    for box, image in list(zip(doc.image_event_box, doc.image_main))[:len(files)]:
         size = image.get_preferred_width()[1], image.get_preferred_height()[1]
-        kind = image.get_storage_type().value_nick
-        print(int(box.get_visible()), int(image.get_visible()), kind, *size)
+        shown = image.get_storage_type() in (Gtk.ImageType.PIXBUF, Gtk.ImageType.ANIMATION)
+        print(*(size if shown else ["missing"]))
     doc.close_signal.connect(lambda doc, code: print("closed", code))
     doc.tab_state_changed.connect(lambda doc, old, new: print("state", int(old), int(new)))
-    print(int(doc.on_delete_event()))
+    doc.on_delete_event()

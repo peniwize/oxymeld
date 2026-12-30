@@ -18,12 +18,13 @@
 
 mod common;
 
+use common::wait_until;
 use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
-use gtk::glib::translate::IntoGlib;
 use gtk::prelude::*;
-use gtk::{gdk, gio, glib};
+use gtk::subclass::prelude::*;
+use gtk::{gio, glib};
 use oxymeld::imagediff::{files_are_images, ImageDiff};
-use oxymeld::melddoc::{DocWindow, MeldDocExt};
+use oxymeld::melddoc::{CloseResult, MeldDocExt};
 use oxymeld::{settings, style};
 use std::cell::RefCell;
 use std::fmt::Write as _;
@@ -32,7 +33,6 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 /// Files with images and others
 fn create_files(dir: &Path) -> Vec<String> {
@@ -90,53 +90,22 @@ fn describe(names: &[&str]) -> String {
         format!("state {} {}", args[1].get::<i32>().unwrap(), args[2].get::<i32>().unwrap())
     });
     doc.set_files(&files);
-    for (event_box, image) in event_boxes(&doc) {
-        let kind = image.storage_type().to_value();
-        let kind = glib::EnumValue::from_value(&kind).unwrap().1.nick().to_owned();
-        let (width, height) = (image.preferred_width().1, image.preferred_height().1);
-        let visible = (event_box.get_visible() as i32, image.get_visible() as i32);
-        let _ = writeln!(out.borrow_mut(), "{} {} {kind} {width} {height}", visible.0, visible.1);
+    for pane in panes(&doc) {
+        let image = pane.child().and_downcast::<gtk::Picture>().and_then(|p| p.paintable());
+        let text = match image {
+            Some(image) => format!("{} {}", image.intrinsic_width(), image.intrinsic_height()),
+            None => "missing".to_owned(),
+        };
+        let _ = writeln!(out.borrow_mut(), "{text}");
     }
-    let response = doc.implementation().on_delete_event();
-    let _ = writeln!(out.borrow_mut(), "{}", response.into_glib());
+    let closed = glib::MainContext::default().block_on(doc.implementation().on_delete_event());
+    assert_eq!(closed, CloseResult::Closed);
     out.take()
 }
 
-fn event_boxes(doc: &ImageDiff) -> Vec<(gtk::EventBox, gtk::Image)> {
-    fn find(widget: &gtk::Widget, found: &mut Vec<(gtk::EventBox, gtk::Image)>) {
-        if let Some(event_box) = widget.downcast_ref::<gtk::EventBox>() {
-            found.push((event_box.clone(), event_box.child().and_downcast().unwrap()));
-        } else if let Some(container) = widget.downcast_ref::<gtk::Container>() {
-            container.children().iter().for_each(|c| find(c, found));
-        }
-    }
-    let mut found = Vec::new();
-    find(doc.upcast_ref(), &mut found);
-    found.sort_by_key(|(event_box, _)| event_box.buildable_name());
-    found
-}
-
-struct Window(gtk::Window);
-
-impl DocWindow for Window {
-    fn widget(&self) -> gtk::Widget {
-        self.0.clone().upcast()
-    }
-    fn set_filter_visibility(&self, text: bool, folder: bool, vc: bool) {
-        assert!(!text && !folder && !vc);
-    }
-    fn set_conflict_visibility(&self, visible: bool) {
-        assert!(!visible);
-    }
-}
-
-fn wait_until(mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(5);
-    while !done() {
-        assert!(Instant::now() < end, "timeout");
-        gtk::main_iteration_do(false);
-        std::thread::sleep(Duration::from_millis(2));
-    }
+/// The widgets that can have the focus and contain the images
+fn panes(doc: &ImageDiff) -> Vec<gtk::Overlay> {
+    doc.imp().panes.borrow().clone()
 }
 
 /// The actions work on the image that has the focus.
@@ -163,24 +132,28 @@ fn test_actions(dir: &Path, files: &[&str]) {
     )
     .unwrap();
 
-    let window = Window(gtk::Window::new(gtk::WindowType::Toplevel));
+    let window = gtk::Window::new();
     let doc = ImageDiff::new(files.len());
     doc.set_files(&files.iter().map(|f| Some(gio::File::for_path(f))).collect::<Vec<_>>());
-    window.0.add(&doc);
-    doc.container_switch_in(&window);
-    window.0.show();
-    let group = &doc.implementation().base().unwrap().view_action_group;
-    let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
+    window.set_child(Some(&doc));
+    let group = doc.implementation().base().unwrap().view_action_group.clone();
+    let clipboard = window.clipboard();
+    let copied = || {
+        let text = clipboard.read_text_future();
+        glib::MainContext::default().block_on(text).unwrap().unwrap()
+    };
 
-    // Without a focus the actions do nothing.
-    window.0.set_focus(None::<&gtk::Widget>);
+    // Before a pane has had the focus the actions do nothing.
+    assert!(!group.is_action_enabled("copy-full-path"));
     clipboard.set_text("unchanged");
     group.activate_action("copy-full-path", None);
-    assert_eq!(clipboard.wait_for_text().as_deref(), Some("unchanged"));
-    for ((event_box, _), file) in event_boxes(&doc).iter().zip(files) {
-        event_box.grab_focus();
+    assert_eq!(copied(), "unchanged");
+    window.present();
+    wait_until(|| window.is_active());
+    for (pane, file) in panes(&doc).iter().zip(files) {
+        assert!(pane.grab_focus());
         group.activate_action("copy-full-path", None);
-        assert_eq!(clipboard.wait_for_text().as_deref(), Some(*file));
+        assert_eq!(copied(), *file);
         for (action, expected) in
             [("open-external", Path::new(file)), ("open-folder", Path::new(file).parent().unwrap())]
         {
@@ -191,9 +164,8 @@ fn test_actions(dir: &Path, files: &[&str]) {
         }
     }
     let weak = doc.downgrade();
-    doc.container_switch_out(&window);
-    window.0.remove(&doc);
     drop(doc);
+    window.set_child(None::<&gtk::Widget>);
     wait_until(|| weak.upgrade().is_none());
 }
 

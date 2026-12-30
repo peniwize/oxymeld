@@ -694,6 +694,20 @@ glib::wrapper! {
             gtk::Scrollable;
 }
 
+/// Let a buffer have the style scheme of the settings, also when that changes.
+pub fn follow_style_scheme(buffer: &sourceview5::Buffer) {
+    let settings = meld_settings();
+    buffer.set_style_scheme(settings.style_scheme().as_ref());
+    let changed = glib::closure_local!(
+        #[watch]
+        buffer,
+        move |settings: MeldSettings, _key: &str| {
+            buffer.set_style_scheme(settings.style_scheme().as_ref());
+        }
+    );
+    settings.connect_closure("changed", false, changed);
+}
+
 impl MeldSourceView {
     pub fn meld_buffer(&self) -> MeldBuffer {
         self.buffer().downcast().expect("the constructor sets a MeldBuffer")

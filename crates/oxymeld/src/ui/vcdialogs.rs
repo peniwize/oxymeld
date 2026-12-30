@@ -19,134 +19,26 @@
 
 //! The dialogs before a commit and a push; a port of `meld/ui/vcdialogs.py`.
 
+use crate::misc::{ask, question, CANCEL};
 use crate::settings::{meld_settings, settings};
-use crate::sourceview::CommitMessageSourceView;
-use crate::template::{self, TemplateCallbacks};
-use crate::ui::gtkutil::override_font;
-use crate::ui::historyentry::HistoryCombo;
+use crate::sourceview::{follow_style_scheme, CommitMessageSourceView};
+use crate::style::EDITOR_CLASS;
+use crate::ui::historyentry::{history_button, prepend_history};
 use crate::ui::textwrap::fill;
-use glib::subclass::InitializingObject;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{glib, pango, CompositeTemplate, ResponseType};
+use adw::prelude::*;
+use adw::ResponseAppearance;
+use gtk::{gdk, gio, glib, pango, Orientation};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::platform::{bytes, from_bytes};
 use oxymeld_vc::ospath::dirname;
 use oxymeld_vc::Vc;
 use sourceview5::prelude::*;
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
-mod imp {
-    use super::*;
-
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/commit-dialog.ui")]
-    pub struct CommitDialog {
-        #[template_child]
-        pub changedfiles: TemplateChild<gtk::Label>,
-        #[template_child]
-        pub previousentry: TemplateChild<HistoryCombo>,
-        #[template_child]
-        pub scrolledwindow1: TemplateChild<gtk::ScrolledWindow>,
-        #[template_child]
-        pub textview: TemplateChild<CommitMessageSourceView>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for CommitDialog {
-        const NAME: &'static str = "CommitDialog";
-        type Type = super::CommitDialog;
-        type ParentType = gtk::Dialog;
-
-        fn class_init(class: &mut Self::Class) {
-            CommitMessageSourceView::ensure_type();
-            HistoryCombo::ensure_type();
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
-    }
-
-    impl ObjectImpl for CommitDialog {
-        fn constructed(&self) {
-            self.parent_constructed();
-            let view = &*self.textview;
-            override_font(view, &meld_settings().font());
-            // Try to make the view wide enough for a commit message with 80 columns.
-            let metrics = view.pango_context().metrics(None, None);
-            let width = 80 * metrics.approximate_char_width() / pango::SCALE;
-            let (_, height) = self.scrolledwindow1.size_request();
-            self.scrolledwindow1.set_size_request(width, height);
-
-            let settings = settings();
-            settings.bind("vc-show-commit-margin", view, "show-right-margin").build();
-            settings.bind("vc-commit-margin", view, "right-margin-position").build();
-        }
-    }
-
-    impl WidgetImpl for CommitDialog {}
-    impl WindowImpl for CommitDialog {}
-    impl DialogImpl for CommitDialog {}
-
-    impl TemplateCallbacks for CommitDialog {
-        fn callback(&self, handler: &str, _: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_previousentry_activate" => {
-                    let text = self.previousentry.active_text()?;
-                    self.textview.buffer()?.set_text(&text);
-                }
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
-
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/push-dialog.ui")]
-    pub struct PushDialog;
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for PushDialog {
-        const NAME: &'static str = "PushDialog";
-        type Type = super::PushDialog;
-        type ParentType = gtk::MessageDialog;
-
-        fn class_init(class: &mut Self::Class) {
-            Self::bind_template(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
-    }
-
-    impl ObjectImpl for PushDialog {}
-    impl WidgetImpl for PushDialog {}
-    impl WindowImpl for PushDialog {}
-    impl DialogImpl for PushDialog {}
-    crate::subclassable!(PushDialog: gtk::MessageDialog);
-}
-
-glib::wrapper! {
-    pub struct CommitDialog(ObjectSubclass<imp::CommitDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Widget,
-        @implements gtk::Buildable;
-}
-
-glib::wrapper! {
-    pub struct PushDialog(ObjectSubclass<imp::PushDialog>)
-        @extends gtk::MessageDialog, gtk::Dialog, gtk::Window, gtk::Container,
-            gtk::Widget,
-        @implements gtk::Buildable;
-}
-
-/// Show a dialog for `view`.
-fn show(dialog: &gtk::Dialog, view: &gtk::Widget) {
-    dialog.set_transient_for(view.toplevel().and_downcast_ref::<gtk::Window>());
-    dialog.show_all();
-}
+/// The section of the history that contains the messages
+const HISTORY: &str = "commit-messages";
 
 /// Which files a commit of `selected` will include, for the dialog.  Can take long.
 pub fn describe_commit(vc: &dyn Vc, selected: &[PathBuf]) -> String {
@@ -183,65 +75,171 @@ fn break_lines(message: &str, width: usize) -> String {
     paragraphs.collect::<Vec<_>>().join("\n\n")
 }
 
-impl CommitDialog {
-    /// `files` is what [`describe_commit`] returns.
-    pub fn new(view: &gtk::Widget, files: &str, prefill: Option<&str>) -> Self {
-        let dialog: Self = glib::Object::new();
-        dialog.imp().changedfiles.set_text(files);
-        if let (Some(text), Some(buffer)) =
-            (prefill.filter(|t| !t.is_empty()), dialog.imp().textview.buffer())
-        {
-            buffer.set_text(text);
-            buffer.place_cursor(&buffer.start_iter());
-        }
-        show(dialog.upcast_ref(), view);
-        dialog
+/// The message in the view, as it is to be used for the commit.
+fn message(view: &CommitMessageSourceView) -> String {
+    let buffer = view.buffer();
+    let (start, end) = buffer.bounds();
+    let text = buffer.text(&start, &end, false);
+    // Depends on the margin, because of its column
+    if view.shows_right_margin() && settings().boolean("vc-break-commit-message") {
+        return break_lines(&text, view.right_margin_position() as usize);
     }
-
-    /// Returns the message if the user wants to commit.
-    pub fn ask(self) -> Option<String> {
-        let imp = self.imp();
-        imp.previousentry.set_active(None);
-        imp.textview.grab_focus();
-        let response = self.run();
-        let message = (response == ResponseType::Ok).then(|| self.message());
-        if let Some(text) = message.as_ref().filter(|text| !text.trim().is_empty()) {
-            imp.previousentry.prepend_history(text);
-        }
-        // Nothing uses the dialog after this.
-        unsafe { self.destroy() };
-        message
-    }
-
-    fn message(&self) -> String {
-        let view = &self.imp().textview;
-        let text = view.buffer().and_then(|buffer| {
-            let (start, end) = buffer.bounds();
-            buffer.text(&start, &end, false)
-        });
-        let text = text.map(String::from).unwrap_or_default();
-        // Depends on the margin, because of its column
-        if view.shows_right_margin() && settings().boolean("vc-break-commit-message") {
-            return break_lines(&text, view.right_margin_position() as usize);
-        }
-        text
-    }
+    text.into()
 }
 
-impl PushDialog {
-    pub fn new(view: &gtk::Widget) -> Self {
-        let dialog: Self = glib::Object::new();
-        show(dialog.upcast_ref(), view);
-        dialog
+/// A view for the message
+fn message_view(prefill: Option<&str>) -> (CommitMessageSourceView, gtk::ScrolledWindow) {
+    let view: CommitMessageSourceView = glib::Object::new();
+    view.add_css_class(EDITOR_CLASS);
+    view.set_wrap_mode(gtk::WrapMode::Word);
+    settings().bind("vc-show-commit-margin", &view, "show-right-margin").build();
+    settings().bind("vc-commit-margin", &view, "right-margin-position").build();
+    let buffer = view.buffer();
+    if let Some(buffer) = buffer.downcast_ref::<sourceview5::Buffer>() {
+        follow_style_scheme(buffer);
     }
+    if let Some(text) = prefill {
+        buffer.set_text(text);
+        buffer.place_cursor(&buffer.start_iter());
+    }
+    let scrolled = gtk::ScrolledWindow::builder()
+        .child(&view)
+        .min_content_height(200)
+        .vexpand(true)
+        .has_frame(true)
+        .build();
+    (view, scrolled)
+}
 
-    /// Returns whether the user wants to push.
-    pub fn ask(self) -> bool {
-        let response = self.run();
-        // Nothing uses the dialog after this.
-        unsafe { self.destroy() };
-        response == ResponseType::Ok
+/// The width of lines with this number of characters in the font of the editor
+fn width_of_columns(view: &impl IsA<gtk::Widget>, columns: i32) -> i32 {
+    let metrics = view.pango_context().metrics(Some(&meld_settings().font()), None);
+    columns * metrics.approximate_char_width() / pango::SCALE
+}
+
+/// Call the function when the user presses Ctrl+Return.
+fn connect_commit_key(dialog: &adw::Dialog, f: impl Fn() + 'static) {
+    let keys = gtk::EventControllerKey::new();
+    // Before the text view, where it is a line end
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, modifiers| {
+        let is_enter = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+        if is_enter && modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+            f();
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    dialog.add_controller(keys);
+}
+
+/// Ask the user for the message of a commit.  Returns None if there is to be no commit.
+///
+/// `files` is what [`describe_commit`] returns, and `prefill` the text to start with.
+pub async fn ask_commit(
+    parent: &impl IsA<gtk::Widget>,
+    files: &str,
+    prefill: Option<&str>,
+) -> Option<String> {
+    let title =
+        |text: &str| gtk::Label::builder().label(text).xalign(0.0).css_classes(["heading"]).build();
+    let changed_files = gtk::Label::builder()
+        .label(files)
+        .xalign(0.0)
+        .yalign(0.0)
+        .wrap(true)
+        .selectable(true)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let changed_files = gtk::ScrolledWindow::builder()
+        .child(&changed_files)
+        .min_content_height(150)
+        .has_frame(true)
+        .build();
+    let (view, scrolled) = message_view(prefill);
+    let buffer = view.buffer();
+    let previous = tr("Previous logs:");
+    let previous = previous.trim_end_matches([':', '：']).trim_end();
+    let previous = history_button(previous, HISTORY, move |text| buffer.set_text(&text));
+    previous.set_halign(gtk::Align::Start);
+    let content = gtk::Box::builder()
+        .orientation(Orientation::Vertical)
+        .spacing(6)
+        .margin_top(6)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let message_title = title(&tr("Log Message"));
+    message_title.set_margin_top(6);
+    content.append(&title(&tr("Commit Files")));
+    content.append(&changed_files);
+    content.append(&message_title);
+    content.append(&scrolled);
+    content.append(&previous);
+
+    let cancel = gtk::Button::with_mnemonic(&tr("_Cancel"));
+    let commit = gtk::Button::with_mnemonic(&tr("Co_mmit"));
+    commit.add_css_class("suggested-action");
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    header.pack_start(&cancel);
+    header.pack_end(&commit);
+    let toolbar_view = adw::ToolbarView::builder().content(&content).build();
+    toolbar_view.add_top_bar(&header);
+    let dialog = adw::Dialog::builder()
+        .title(tr("Commit"))
+        .child(&toolbar_view)
+        .focus_widget(&view)
+        .content_width(width_of_columns(&view, 80) + 60)
+        .build();
+
+    let is_wanted = Rc::new(Cell::new(false));
+    let weak = dialog.downgrade();
+    cancel.connect_clicked(move |_| {
+        if let Some(dialog) = weak.upgrade() {
+            dialog.close();
+        }
+    });
+    let (weak, wanted) = (dialog.downgrade(), is_wanted.clone());
+    let accept = move || {
+        if let Some(dialog) = weak.upgrade() {
+            wanted.set(true);
+            dialog.close();
+        }
+    };
+    connect_commit_key(&dialog, accept.clone());
+    commit.connect_clicked(move |_| accept());
+
+    let closed = gio::Cancellable::new();
+    let signal = closed.clone();
+    dialog.connect_closed(move |_| signal.cancel());
+    dialog.present(Some(parent));
+    closed.future().await;
+    let message = is_wanted.get().then(|| message(&view))?;
+    if !message.trim().is_empty() {
+        prepend_history(HISTORY, &message);
     }
+    Some(message)
+}
+
+/// Ask the user whether to push the local commits.
+pub async fn ask_push(parent: &impl IsA<gtk::Widget>) -> bool {
+    let (cancel, push) = (tr("_Cancel"), tr("_Push commits"));
+    let dialog = question(
+        &tr("Push local commits to remote?"),
+        &tr("The commits to be pushed are determined by your version control system."),
+        &[
+            (CANCEL, &cancel, ResponseAppearance::Default),
+            ("push", &push, ResponseAppearance::Suggested),
+        ],
+    );
+    ask(dialog, Some(parent)).await == "push"
 }
 
 #[cfg(test)]

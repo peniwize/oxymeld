@@ -66,6 +66,9 @@ Application
 
 * While files are copied, scans wait.  Fewer steps are shown as text in the status bar.
 * Python's nested formats, `!a` and formats for numbers are errors in the command for the external editor.
+* Opening the preferences changes no setting.  A stored value that is not among the choices is shown and kept; the
+  original stores the first choice instead.
+* Of animated images only the first picture is shown.
 
 ## Kept from the original
 
