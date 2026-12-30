@@ -19,10 +19,11 @@
 
 usage: git_tools.py [SCENARIO...]
 
-Files, git's output, exit status and state afterwards must be equal, and so must the pictures, except
-for the title and file labels, because `git difftool` uses folders with random names.
-Pictures are in target/compare/git-SCENARIO/{python,rust}.
+Files, git's output, exit status and state afterwards must be equal, and both must ask the same questions.
+Pictures to look at are in target/compare/git-SCENARIO/{python,rust}; they cannot be equal, because the
+versions use different toolkits.
 """
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -141,9 +142,10 @@ def side(program, name, out):
     (home / "bin").mkdir()
     (home / "bin/meld").symlink_to(program)
     os.environ["PATH"] = f"{home}/bin:{os.environ['PATH']}"
-    (home / ".config/gtk-3.0").mkdir(parents=True)
-    (home / ".config/gtk-3.0/settings.ini").write_text(
-        "[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
+    for toolkit in ("gtk-3.0", "gtk-4.0"):
+        (home / ".config" / toolkit).mkdir(parents=True)
+        (home / ".config" / toolkit / "settings.ini").write_text(
+            "[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
     for key, value in {"user.name": "Test", "user.email": "test@example.com", **config}.items():
         git("config", "--global", key, value)
     # A place with the same name for both; only in this mount namespace
@@ -242,8 +244,6 @@ def side(program, name, out):
 
 def compare(name):
     """Compare one scenario; returns whether everything is equal, and a report."""
-    from gi.repository import GdkPixbuf
-
     out = top / "target/compare" / f"git-{name}"
     for old in out.glob("*/*.png"):
         old.unlink()
@@ -265,44 +265,18 @@ def compare(name):
     if pictures["python"] != pictures["rust"]:
         same = False
         report.append(f"pictures {pictures}")
-    for picture in sorted(pictures["python"] & pictures["rust"]):
-        a, b = (GdkPixbuf.Pixbuf.new_from_file(str(out / which / picture)) for which in programs)
-        stride, pixels = a.get_rowstride(), (a.get_pixels(), b.get_pixels())
-        rows = [y for y in range(a.get_height())
-                if pixels[0][y * stride:(y + 1) * stride] != pixels[1][y * stride:(y + 1) * stride]]
-        if any(y > 150 for y in rows):
-            same = False
-            report.append(f"{picture}: rows {rows[0]}-{rows[-1]} differ")
     windows = len(pictures["python"])
     status = re.findall(r"^exit status.*|.*did not.*|.*still.*|.*asks", notes["python"], re.M)
     return same, f"{name}: {'equal' if same else 'DIFFERENT'} ({windows} pictures, {'; '.join(status)})" + "".join(
         "\n    " + line for line in report)
 
 
-def compare_repeatedly(name):
-    """Run a scenario again if it is different.
-
-    On a busy machine the original draws the gutters and maps at times with old positions and does not
-    draw them again.  A difference that is always there is one.
-    """
-    for attempt in range(1, 5):
-        same, report = compare(name)
-        if same:
-            break
-    return same, report + (f" (attempt {attempt})" if same and attempt > 1 else "")
-
-
 def main():
-    import concurrent.futures
-
-    import gi
-
-    gi.require_version("GdkPixbuf", "2.0")
     names = sys.argv[1:] or list(SCENARIOS)
     print(f"testing {programs['rust']}, built {time.ctime(os.stat(programs['rust']).st_mtime)}")
     good = True
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        for same, report in pool.map(compare_repeatedly, names):
+        for same, report in pool.map(compare, names):
             good &= same
             print(report, flush=True)
     sys.exit(not good)

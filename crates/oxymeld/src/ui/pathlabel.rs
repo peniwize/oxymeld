@@ -125,7 +125,11 @@ mod imp {
             let shown = gtk::Box::new(Orientation::Horizontal, 6);
             shown.append(&icon);
             shown.append(&label);
-            let button = gtk::MenuButton::builder().child(&shown).popover(&popover).build();
+            let button = gtk::MenuButton::builder()
+                .focus_on_click(false)
+                .child(&shown)
+                .popover(&popover)
+                .build();
             obj.set_child(Some(&button));
             let _ = self.widgets.set(Widgets { icon, label, full_path, popover });
             self.update_label();

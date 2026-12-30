@@ -755,6 +755,19 @@ impl MeldSourceView {
         self.create_pango_layout(Some("X")).pixel_size().1
     }
 
+    /// Draw the text again, and what is beside it, which has its own cache.
+    pub fn redraw(&self) {
+        self.queue_draw();
+        for side in [gtk::TextWindowType::Left, gtk::TextWindowType::Right] {
+            let gutter = sourceview5::prelude::ViewExt::gutter(self, side);
+            let mut child = gutter.first_child();
+            while let Some(renderer) = child {
+                renderer.queue_draw();
+                child = renderer.next_sibling();
+            }
+        }
+    }
+
     /// Set the functions that tell which changes to draw.
     pub fn set_chunks(&self, iter: ChunkIter, is_current: ChunkCheck) {
         self.imp().chunk_iter.replace(Some(iter));

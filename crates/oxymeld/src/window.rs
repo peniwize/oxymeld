@@ -112,7 +112,7 @@ mod imp {
     }
 
     fn filter_button(label: &str) -> gtk::MenuButton {
-        gtk::MenuButton::builder().label(label).visible(false).build()
+        gtk::MenuButton::builder().focus_on_click(false).label(label).visible(false).build()
     }
 
     impl ObjectImpl for MeldWindow {
@@ -133,6 +133,7 @@ mod imp {
                 }
             });
             windowstate::bind(&*obj);
+            self.keep_focus_after_menus();
             let weak = obj.downgrade();
             self.scheduler.connect_runnable(move |_| {
                 if let Some(window) = weak.upgrade() {
@@ -184,6 +185,7 @@ mod imp {
             let obj = self.obj();
             let weak = obj.downgrade();
             let recent = gtk::MenuButton::builder()
+                .focus_on_click(false)
                 .icon_name("document-open-recent-symbolic")
                 .tooltip_text(tr("Open a recent comparison"))
                 .popover(&recent_popover(move |uri| {
@@ -214,6 +216,7 @@ mod imp {
                 text_filter_button: filter_button(&tr("Text Filters")),
                 vc_filter_button: filter_button(&tr("Version Filters")),
                 gear_menu_button: gtk::MenuButton::builder()
+                    .focus_on_click(false)
                     .icon_name("open-menu-symbolic")
                     .tooltip_text(tr("Main Menu"))
                     .build(),
@@ -253,6 +256,26 @@ mod imp {
             content.add_top_bar(&adw::TabBar::builder().view(&widgets.tabs).build());
             obj.set_content(Some(&content));
             widgets
+        }
+
+        /// GTK gives the focus to the button of a menu that has been closed.  Give it back to what
+        /// had it before, usually a text, unless the menu was opened with the keyboard from there.
+        fn keep_focus_after_menus(&self) {
+            let last = glib::WeakRef::<gtk::Widget>::new();
+            let is_in_menu = Cell::new(false);
+            self.obj().connect_focus_widget_notify(move |window| {
+                let Some(focus) = gtk::prelude::GtkWindowExt::focus(window) else { return };
+                let is_inside = |kind| focus.type_() == kind || focus.ancestor(kind).is_some();
+                if is_inside(gtk::Popover::static_type()) {
+                    is_in_menu.set(true);
+                } else if is_in_menu.replace(false) && is_inside(gtk::MenuButton::static_type()) {
+                    if let Some(last) = last.upgrade().filter(|w| *w != focus && w.is_mapped()) {
+                        last.grab_focus();
+                    }
+                } else {
+                    last.set(Some(&focus));
+                }
+            });
         }
 
         fn connect_tabs(&self) {

@@ -43,8 +43,8 @@ FAILURES = {name: [[["Oxymeld"], [None]]] * 2 for name in (
     "bad-scheme", "http", "not-utf-8", "diff-bad", "diff-bad-first")}
 # Depending on the time, the comparison in the hidden tab takes the focus in the original, and then all keys
 # are lost.  The new version must always do this: type, ask before closing, cancel, ask again.
-SOMETIMES = {"diffs-type": [[["Oxymeld"], [None]], [["Oxymeld"], [None]], [["", "Oxymeld"], [None]],
-                            [["Oxymeld"], [None]], [["", "Oxymeld"], [None]]]}
+SOMETIMES = {"diffs-type": [[["Oxymeld"], [None]], [["Oxymeld"], [None]], [["Oxymeld"], [None]],
+                            [["Oxymeld"], [None]], [["Oxymeld"], [None]]]}
 # Here the original does the same, but may print an error of GTK about the hidden tab.
 SOMETIMES["diffs-files"] = [[["Oxymeld"], [None]]] * 3
 # In the original this second process fails and waits for ever; now it gets a window with a message.
@@ -122,9 +122,10 @@ CASES = {
 def side(program, steps):
     """All steps with one version; runs in headless.sh."""
     home = pathlib.Path(os.environ["HOME"])
-    settings = home / ".config/gtk-3.0"
-    settings.mkdir(parents=True)
-    (settings / "settings.ini").write_text("[Settings]\ngtk-enable-animations=0\n")
+    for toolkit in ("gtk-3.0", "gtk-4.0"):
+        settings = home / ".config" / toolkit
+        settings.mkdir(parents=True)
+        (settings / "settings.ini").write_text("[Settings]\ngtk-enable-animations=0\n")
     subprocess.run(["mount", "--bind", home, "/mnt"], check=True)
     os.chdir("/mnt")
     for number, name in enumerate(["a", "b", "c", "with:colon", "ünï & <b>", "with space", "-b", "\udcff\udcfe"]):
@@ -147,7 +148,9 @@ def side(program, steps):
 
     def windows():
         found = xdotool("search", "--onlyvisible", "--class", "meld")
-        return sorted("\n".join(xdotool("getwindowname", window)) for window in found)
+        names = ["\n".join(xdotool("getwindowname", window)) for window in found]
+        # The new version has dialogs in its window, whose title is that of the comparison.
+        return ["Oxymeld" for name in names if name]
 
     processes = []
 

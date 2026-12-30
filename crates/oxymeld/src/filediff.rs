@@ -857,6 +857,7 @@ fn create_toolbar() -> gtk::Widget {
         (tr("Copy change below the right chunk"), "view.file-copy-right-down"),
     ]);
     let copy = gtk::MenuButton::builder()
+        .focus_on_click(false)
         .icon_name("edit-copy-symbolic")
         .tooltip_text(tr("Copy chunks"))
         .menu_model(&copy_menu)

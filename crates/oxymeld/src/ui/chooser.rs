@@ -99,6 +99,13 @@ pub fn chooser<T: Clone + 'static>(
     });
     let selected = selection.clone();
     entry.connect_activate(move |_| choose(selected.selected_item()));
+    // The entry does not leave the Escape key to the popover.
+    let weak = popover.downgrade();
+    entry.connect_stop_search(move |_| {
+        if let Some(popover) = weak.upgrade() {
+            popover.popdown();
+        }
+    });
     let (weak, selected) = (view.downgrade(), selection.clone());
     entry.connect_search_changed(move |_| {
         filter.changed(FilterChange::Different);

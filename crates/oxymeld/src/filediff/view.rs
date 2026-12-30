@@ -122,7 +122,7 @@ impl FileDiff {
 
     pub(super) fn redraw(&self) {
         for view in &self.widgets().textview {
-            view.queue_draw();
+            view.redraw();
         }
         for map in &self.widgets().sourcemap {
             map.queue_draw();

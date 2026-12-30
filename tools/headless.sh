@@ -52,7 +52,9 @@ unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME XDG_STATE_HOME
 export DISPLAY=":$(cat "$dir/display")" GDK_BACKEND=x11 GSETTINGS_BACKEND=memory
 export HOME="$dir/home" XDG_RUNTIME_DIR="$dir/run" MELD_HEADLESS=1
 # Set KEEP_AT_SPI to control the program through its accessibility interface.
-[ -n "${KEEP_AT_SPI:-}" ] || export NO_AT_BRIDGE=1
+[ -n "${KEEP_AT_SPI:-}" ] || export NO_AT_BRIDGE=1 GTK_A11Y=none
+# Draw without the graphics card: presenting pictures to this server with Vulkan can hang in the driver.
+export GSK_RENDERER="${GSK_RENDERER:-cairo}" GDK_DISABLE="${GDK_DISABLE:-gl,vulkan}"
 export GIO_USE_VFS=local
 # A bus that starts no services, so that there are no portals, wallets etc. of the desktop.
 cat >"$dir/bus.conf" <<XML

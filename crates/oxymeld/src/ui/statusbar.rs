@@ -42,6 +42,7 @@ fn menu_button(popover: &impl IsA<gtk::Popover>) -> (gtk::MenuButton, gtk::Label
         .build();
     popover.set_position(gtk::PositionType::Top);
     let button = gtk::MenuButton::builder()
+        .focus_on_click(false)
         .child(&label)
         .popover(popover)
         .direction(gtk::ArrowType::Up)

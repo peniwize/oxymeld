@@ -35,6 +35,9 @@ use sourceview5::subclass::prelude::*;
 use sourceview5::GutterLines;
 use std::cell::{Cell, OnceCell, RefCell};
 
+/// The CSS class for numbers in the colour of the text
+const PLAIN: &str = "plain-numbers";
+
 /// Finds the change in a line.
 pub type ChunkAtLine = Box<dyn Fn(i32) -> Option<DiffChunk>>;
 
@@ -60,7 +63,7 @@ mod imp {
         line_colours: RefCell<ColourMap>,
         highlights: RefCell<ColourMap>,
         num_digits: Cell<i32>,
-        changed_handler: RefCell<Option<(gtk::TextBuffer, glib::SignalHandlerId)>>,
+        buffer_handlers: RefCell<Option<(gtk::TextBuffer, [glib::SignalHandlerId; 2])>>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
     }
 
@@ -125,7 +128,15 @@ mod imp {
         fn query_data(&self, lines: &GutterLines, line: u32) {
             let number = line + 1;
             if lines.is_cursor(line) {
-                self.obj().set_markup(&format!("<b>{number}</b>"));
+                let obj = self.obj();
+                if obj.has_css_class(PLAIN) {
+                    let c = obj.color();
+                    let [r, g, b] = [c.red(), c.green(), c.blue()].map(|c| (c * 255.0) as u8);
+                    let colour = format!("#{r:02x}{g:02x}{b:02x}");
+                    obj.set_markup(&format!("<span foreground='{colour}'><b>{number}</b></span>"));
+                } else {
+                    obj.set_markup(&format!("<b>{number}</b>"));
+                }
             } else {
                 self.obj().set_text(&number.to_string());
             }
@@ -158,8 +169,14 @@ mod imp {
     }
 
     impl GutterRendererChunkLines {
-        fn update_setting(&self, _settings: &MeldSettings, key: &str) {
+        fn update_setting(&self, settings: &MeldSettings, key: &str) {
             if key == "style-scheme" {
+                // This scheme has pale numbers since version 5 of the library, unlike in Meld.
+                if settings.style_scheme().is_some_and(|s| s.id() == "classic") {
+                    self.obj().add_css_class(PLAIN);
+                } else {
+                    self.obj().remove_css_class(PLAIN);
+                }
                 let (fill, line) = common_theme();
                 self.highlights.replace(chunk_highlights(&fill));
                 self.fill_colours.replace(fill);
@@ -168,8 +185,8 @@ mod imp {
         }
 
         fn disconnect_buffer(&self) {
-            if let Some((buffer, handler)) = self.changed_handler.take() {
-                buffer.disconnect(handler);
+            if let Some((buffer, handlers)) = self.buffer_handlers.take() {
+                handlers.into_iter().for_each(|handler| buffer.disconnect(handler));
             }
         }
 
@@ -177,12 +194,19 @@ mod imp {
             self.disconnect_buffer();
             let Some(buffer) = self.obj().buffer() else { return };
             let weak = self.obj().downgrade();
-            let handler = buffer.connect_changed(move |_| {
+            let changed = buffer.connect_changed(move |_| {
                 if let Some(obj) = weak.upgrade() {
                     obj.imp().update_size();
                 }
             });
-            self.changed_handler.replace(Some((buffer.upcast(), handler)));
+            // The number of the line with the cursor is bold.  Redrawing the view does not redraw this.
+            let weak = self.obj().downgrade();
+            let moved = buffer.connect_cursor_position_notify(move |_| {
+                if let Some(obj) = weak.upgrade() {
+                    obj.queue_draw();
+                }
+            });
+            self.buffer_handlers.replace(Some((buffer.upcast(), [changed, moved])));
             self.update_size();
         }
 

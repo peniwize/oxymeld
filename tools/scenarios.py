@@ -15,9 +15,12 @@
 # You should have received a copy of the GNU General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 
-"""Do the same in the original Meld and in this one, and compare the pictures of many situations.
+"""Do the same in the original Meld and in this one, and take pictures of many situations.
 
-usage: scenarios.py [NAME...]     (all if none is given; pictures are in target/compare/NAME)
+usage: scenarios.py [NAME...]     (all if none is given; pictures are in target/compare/NAME/both)
+
+The pictures are to be looked at: the versions use different toolkits.  Only what the commands in the steps print
+is compared, for example the contents of files that have been saved.
 """
 import concurrent.futures
 import contextlib
@@ -99,8 +102,10 @@ def prepare_repository(folder):
             os.utime(file, (1.7e9, 1.7e9))
 
 
-def click(x, y, button=1):
-    return ["click", x, y, button]
+def click(x, y, button=1, new=None):
+    """A click at the same place in both versions, or at `new` in the new one"""
+    old = ["click", x, y, button]
+    return {"python": [old], "rust": [["click", *new, button]]} if new else old
 
 
 def key(*names):
@@ -124,11 +129,11 @@ SCENARIOS = {
                   shot(3), *key("ctrl+shift+z"), shot(4)]),
     "wheel-link-map": (AB, [*DOWN, click(500, 400, 5), shot(1), click(500, 400, 5), click(500, 400, 5),
                             shot(2), click(500, 400, 4), shot(3)]),
-    "menu-comparison": (AB, [*DOWN, click(884, 66), click(841, 354), shot(1)]),
-    "patch": (AB, [["sh", "rm -f /mnt/out.patch"], *DOWN, click(884, 66), click(841, 354), click(841, 275), shot(1), click(764, 635), ["wait", 500],
+    "menu-comparison": (AB, [*DOWN, click(884, 66, new=(898, 67)), click(841, 354, new=(800, 414)), shot(1)]),
+    "patch": (AB, [["sh", "rm -f /mnt/out.patch"], *DOWN, click(884, 66, new=(898, 67)), click(841, 354, new=(800, 414)), click(841, 275, new=(810, 305)), shot(1), click(764, 635, new=(880, 112)), ["wait", 500],
                     ["type", "/mnt/out.patch"], *key("Return"), ["wait", 700], shot(2), ["sh", "test -s /mnt/out.patch && echo && sha1sum </mnt/out.patch"]]),
-    "patch-copy": (AB, [*DOWN, click(884, 66), click(841, 354), click(841, 275), click(260, 182), shot(1),
-                        click(456, 635), *key("ctrl+a", "ctrl+v"), shot(2), *key("ctrl+Home"), shot(3)]),
+    "patch-copy": (AB, [*DOWN, click(884, 66, new=(898, 67)), click(841, 354, new=(800, 414)), click(841, 275, new=(810, 305)), click(260, 182, new=(166, 156)), shot(1),
+                        click(456, 635, new=(745, 112)), *key("ctrl+a", "ctrl+v"), shot(2), *key("ctrl+Home"), shot(3)]),
     "blank": (["-n"], [shot(1), click(300, 400), shot(2)]),
     "file-changed": (AB, [*DOWN, ["sh", "echo new >> /mnt/a.py"], ["wait", 1500], REDRAW, shot(1)]),
     "file-changed-edited": (AB, [*DOWN, ["type", "zz"], ["sh", "echo new >> /mnt/b.py"], ["wait", 1500], REDRAW, shot(1)]),
@@ -141,9 +146,9 @@ SCENARIOS = {
     "gutter-ctrl": (AB, [*DOWN, ["hold", "Control_L"], shot(1), click(485, 278), shot("menu"),
                           ["release", "Control_L"], *key("Down", "Return"), shot(2)]),
     "rtl-text": (["rtl1.txt", "rtl2.txt"], [*DOWN, shot(1), *key("alt+Down", "alt+Right"), shot(2)]),
-    "rtl-language": (AB, [*DOWN, shot(1), *key("alt+Down", "alt+Right"), shot(2), click(100, 66), shot(3)],
+    "rtl-language": (AB, [*DOWN, shot(1), *key("alt+Down", "alt+Right"), shot(2), click(100, 66, new=(182, 67)), shot(3)],
                      "", {"LANG": "he_IL.UTF-8", "LANGUAGE": "he"}),
-    "german": (ABC, [*DOWN, shot(1), click(884, 66), shot(2)], "", {"OVERLAY": "1", "LANG": "de_DE.UTF-8", "LANGUAGE": "de"}),
+    "german": (ABC, [*DOWN, shot(1), click(884, 66, new=(898, 67)), shot(2)], "", {"OVERLAY": "1", "LANG": "de_DE.UTF-8", "LANGUAGE": "de"}),
     "wrap": (["wide1.txt", "wide2.txt"], [*DOWN, shot(1), *key("ctrl+End"), shot(2)], "wrap-mode='word'"),
     "source-map": (AB, [*DOWN, shot(1), ["drag", 1028, 200, 1028, 500], shot(2)],
                    "show-overview-map=true\noverview-map-style='compact-sourcemap'"),
@@ -160,7 +165,7 @@ SCENARIOS = {
     "drop-unsaved": (AB, [*DOWN, ["type", "zz"], ["drop", 750, 400, "/mnt/c.py"], shot(1), *key("Escape"), shot(2),
                           ["drop", 250, 400, "/mnt/c.py"], ["wait", 800], shot(3)]),
     "drop-new": ([], [["drop", 500, 400, "/mnt/c.py", "/mnt/a.py"], ["wait", 800], shot(1)]),
-    "vc": (["REPOSITORY"], [shot(1), ["key", "F8"], shot("all"), ["key", "F9"], shot("console"),
+    "vc": (["REPOSITORY"], [shot(1), ["key", "F8"], shot("all"), *key("Escape", "F9"), shot("console"),
                             *key("Down", "Down"), shot("selected"), click(300, 300, 3), shot("menu")]),
     "vc-compare": (["REPOSITORY"], [*key("alt+Down", "Return"), ["wait", 1000], *DOWN, shot(1), *key("ctrl+w"),
                                     *key("alt+Down", "Return"), ["wait", 1000], *DOWN, shot(2)]),
@@ -202,22 +207,8 @@ def run_in(root, name, arguments, steps, settings, environment, is_repository):
         env={**os.environ, "MELD_SETTINGS": settings,
              "COMPARE_FOLDER": f"{root}/{{side}}", **environment}, capture_output=True, text=True)
     lines = [line for line in done.stdout.splitlines() + done.stderr.splitlines()
-             if line != "notes equal" and not line.endswith(": equal")]
-    count = done.stdout.count(": equal")
-    return done.returncode == 0, "\n    ".join([f"{name}: {count} pictures equal", *lines])
-
-
-def run_repeatedly(name):
-    """Run a scenario again if it is different.
-
-    On a busy machine the original draws the gutters and maps at times with old positions and does not
-    draw them again.  A difference that is always there is one.
-    """
-    for attempt in range(1, 5):
-        equal, report = run(name)
-        if equal:
-            break
-    return equal, report + (f" (attempt {attempt})" if equal and attempt > 1 else "")
+             if line != "notes equal"]
+    return done.returncode == 0, "\n    ".join([f"{name}: {'done' if done.returncode == 0 else 'DIFFERENT'}", *lines])
 
 
 def main():
@@ -226,7 +217,7 @@ def main():
     names = sys.argv[1:] or list(SCENARIOS)
     good = True
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        for equal, report in pool.map(run_repeatedly, names):
+        for equal, report in pool.map(run, names):
             good &= equal
             print(report, flush=True)
     sys.exit(not good)

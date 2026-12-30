@@ -40,6 +40,7 @@ pub fn history_button(
     };
     let popover = chooser(label, choices, |_| false, chosen);
     gtk::MenuButton::builder()
+        .focus_on_click(false)
         .label(label)
         .popover(&popover)
         .sensitive(!history(id).is_empty())

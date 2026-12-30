@@ -140,6 +140,44 @@ fn saving(window: &MeldWindow, dir: &Path) {
     wait_until(|| states() == oxymeld_vc::State::Normal);
 }
 
+/// After a menu has been closed, the user can go on typing where they were.
+fn focus(window: &MeldWindow, dir: &Path) {
+    let file = |name: &str| Some(gio::File::for_path(dir.join(name)));
+    let doc = window.append_filediff(&[file("one/b"), file("two/b")], &[], None, None);
+    let doc: FileDiff = doc.downcast().unwrap();
+    window.show_page(&doc);
+    wait_until(|| !is_busy(window));
+    let has_focus = |widget: &gtk::Widget| {
+        GtkWindowExt::focus(window).is_some_and(|w| w == *widget || w.is_ancestor(widget))
+    };
+    let buttons = all::<gtk::MenuButton>(window);
+    let buttons: Vec<_> = buttons
+        .iter()
+        .filter(|b| b.is_mapped() && b.is_sensitive() && b.popover().is_some())
+        .collect();
+    assert!(buttons.len() > 5, "{}", buttons.len());
+    for button in buttons {
+        let view: gtk::Widget = doc.view(0).clone().upcast();
+        // The focus stays on the button when that had it.
+        for from in [&view, button.upcast_ref()] {
+            assert!(from.grab_focus());
+            let popover = button.popover().unwrap();
+            button.popup();
+            wait_until(|| popover.is_mapped());
+            run_events(50);
+            assert!(!has_focus(&view), "{:?}", button.tooltip_text());
+            // As the Escape key does
+            match all::<gtk::SearchEntry>(&popover).first() {
+                Some(entry) => entry.emit_by_name::<()>("stop-search", &[]),
+                None => popover.popdown(),
+            }
+            wait_until(|| !popover.is_mapped());
+            run_events(50);
+            assert!(has_focus(from), "{:?} {:?}", button.tooltip_text(), button.label());
+        }
+    }
+}
+
 fn main() {
     common::init();
     oxymeld::register_resources().unwrap();
@@ -156,6 +194,7 @@ fn main() {
     run_events(100);
     tabs(&window, &dir);
     saving(&window, &dir);
+    focus(&window, &dir);
 
     // The next window has the size of this one.
     window.set_default_size(731, 587);
