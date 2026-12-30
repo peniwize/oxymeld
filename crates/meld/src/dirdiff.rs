@@ -9,7 +9,7 @@ pub mod compare;
 mod operations;
 #[doc(hidden)]
 pub mod scan;
-mod update;
+pub(crate) mod update;
 
 use crate::chunkmap::TreeViewChunkMap;
 use crate::externalhelpers::open_files_external;
@@ -20,7 +20,7 @@ use crate::recent::{Comparison, RecentType};
 use crate::settings::{bind_settings, meld_settings, settings};
 use crate::template::{self, child, guard, TemplateCallbacks};
 use crate::tree::{self, DiffTreeStore, Pane, State};
-use crate::treehelpers::refocus_deleted_path;
+use crate::treehelpers::{next_sibling, refocus_deleted_path};
 use crate::ui::cellrenderers::{
     CellRendererByteSize, CellRendererDate, CellRendererFileMode, CellRendererISODate,
 };
@@ -445,9 +445,12 @@ mod imp {
             });
             self.settings_handler.replace(Some(handler));
 
-            for property in
-                ["shallow-comparison", "time-resolution", "ignore-blank-lines", "apply-text-filters"]
-            {
+            for property in [
+                "shallow-comparison",
+                "time-resolution",
+                "ignore-blank-lines",
+                "apply-text-filters",
+            ] {
                 obj.connect_notify_local(Some(property), |obj, _| obj.refresh());
             }
 
@@ -525,8 +528,7 @@ mod imp {
             add("next-pane", |obj| obj.change_pane(1));
             add("previous-pane", |obj| obj.change_pane(obj.num_panes().saturating_sub(1)));
             add("open-external", |obj| {
-                let files: Vec<_> =
-                    obj.selected_files().iter().map(gio::File::for_path).collect();
+                let files: Vec<_> = obj.selected_files().iter().map(gio::File::for_path).collect();
                 open_files_external(&files, 0);
             });
             add("refresh", super::DirDiff::refresh);
@@ -605,7 +607,8 @@ fn create_columns(view: &gtk::TreeView, pane: usize) -> Columns {
         TreeViewColumnExt::pack_start(column, &cell, expand);
         tree::set_cell_data(column, &cell, pane, set);
     };
-    let set_time = |cell: &gtk::CellRenderer, pane: &Pane| cell.set_property("timestamp", pane.time);
+    let set_time =
+        |cell: &gtk::CellRenderer, pane: &Pane| cell.set_property("timestamp", pane.time);
     add("size", &tr("Size"), &|column| {
         let cell: CellRendererByteSize = glib::Object::new();
         show(column, cell.upcast(), true, |cell, pane| cell.set_property("bytesize", pane.size));
@@ -1124,10 +1127,12 @@ impl DirDiff {
     fn compare_marked(&self) {
         let Some((pane, paths)) = self.selected() else { return };
         let model = self.model();
-        let marked = self.imp().marked.borrow().as_ref().and_then(|m| Some((m.pane, m.row.path()?)));
+        let marked =
+            self.imp().marked.borrow().as_ref().and_then(|m| Some((m.pane, m.row.path()?)));
         let Some((marked_pane, marked_path)) = marked else { return };
         let file = |path: &TreePath, pane| model.value_path(&model.iter(path)?, pane);
-        let mut files = [(marked_pane, file(&marked_path, marked_pane)), (pane, file(&paths[0], pane))];
+        let mut files =
+            [(marked_pane, file(&marked_path, marked_pane)), (pane, file(&paths[0], pane))];
         // In the order of the panes, whichever is the marked one
         files.sort_by_key(|(pane, _)| *pane);
         // None for a row with a message
@@ -1164,11 +1169,11 @@ impl DirDiff {
             let Some(folder) = model.value_path(&root, pane) else { continue };
             let Ok(relative) = Path::new(changed).strip_prefix(&folder) else { continue };
             // Follow the parts of the path through the tree.
-            let mut row = Some(root.clone());
+            let mut row = Some(root);
             for part in relative {
                 let has_name =
                     |r: &TreeIter| model.value_path(r, pane).is_some_and(|p| basename(&p) == part);
-                let next = |r: &TreeIter| Some(r.clone()).filter(|r| model.iter_next(r));
+                let next = |r: &TreeIter| next_sibling(&model, r);
                 let first = row.and_then(|row| model.iter_children(Some(&row)));
                 row = std::iter::successors(first, next).find(has_name);
             }

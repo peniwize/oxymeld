@@ -16,7 +16,7 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
   - Fixed on purpose: Darcs and CVS repositories are recognised (the original's checks always fail)
   - Kept: the original's assignment of the sides of Subversion conflicts, although it looks wrong
 - [x] BufferLines, Syncpoints (covered by tests/filediff.rs), unified diff (400 random cases equal to difflib)
-- [~] copy2/copytree (folder agent)
+- [x] copy2/copytree (400 cases equal, tests/folders.rs)
 
 ## Phase 3: GUI foundation (`crates/meld`)
 - [x] Resources in the binary, template signal handlers, subclassing of GtkSourceView (tests/foundation.rs)
@@ -36,16 +36,15 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
       status bar, selectors (pictures equal in tools/compare.py scenarios)
 - [x] filediff: tests/filediff.rs does the same random operations in both versions (texts, changes,
       highlighting, actions, messages; also that a closed comparison is freed)
-- [~] Patch dialog: written, not compared yet
-- [ ] Pictures still to compare: patch dialog, copy menu of the gutter, external file change, link map wheel,
-      dragging the chunk map, drag and drop, blank pane, right-to-left, translations
-- [ ] Put the picture scenarios into a script that can be repeated
+- [x] Patch dialog (pictures, copied and saved patch equal)
+- [ ] Not compared: drag and drop of files
+- [x] tools/scenarios.py: 21 scenarios, 45 pictures equal
 
 ## Phase 4b: git
 - [x] `git difftool` and `git mergetool`: tools/git_tools.py, 15 scenarios (a usual configuration, git's built-in
       support, automatic merge, folders, several files, unsaved changes) equal in pictures, output, exit status, files
 
 ## Phase 5: other views
-- [~] tree, cell renderers, folder comparison (agent)
-- [ ] version control view, commit/push dialogs
+- [x] tree, cell renderers, folder comparison (tests/dirdiff.rs, tests/folders.rs, 40 picture scenarios)
+- [~] version control view, commit/push dialogs (agent)
 - [ ] Packaging: merge the translations into the style schemes, desktop, metainfo and MIME files

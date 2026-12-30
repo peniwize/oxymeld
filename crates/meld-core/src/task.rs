@@ -112,13 +112,15 @@ impl Scheduler {
 
     /// Add an asynchronous block that uses [`pause`]; the counterpart of a Python generator.
     pub fn add_coroutine(&self, future: impl Future<Output = ()> + 'static) -> TaskId {
-        let mut future: Pin<Box<dyn Future<Output = ()>>> = Box::pin(future);
-        self.add_task(move || {
-            match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
-                Poll::Ready(()) => Step::Done,
-                Poll::Pending => PAUSED.take().unwrap_or(Step::More),
-            }
-        })
+        self.add_task(coroutine(future))
+    }
+
+    /// Like [`Scheduler::add_coroutine`], but to run before all other tasks of a FIFO scheduler,
+    /// also before one that has begun.
+    pub fn add_coroutine_at_front(&self, future: impl Future<Output = ()> + 'static) -> TaskId {
+        let id = next_id();
+        self.insert(id, TaskKind::Function(Rc::new(RefCell::new(coroutine(future)))), true);
+        id
     }
 
     /// Run the tasks of `sched` as one of this scheduler's tasks, whenever it has any.
@@ -202,6 +204,14 @@ impl Scheduler {
         while self.tasks_pending() {
             self.iteration();
         }
+    }
+}
+
+fn coroutine(future: impl Future<Output = ()> + 'static) -> impl FnMut() -> Step {
+    let mut future: Pin<Box<dyn Future<Output = ()>>> = Box::pin(future);
+    move || match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(()) => Step::Done,
+        Poll::Pending => PAUSED.take().unwrap_or(Step::More),
     }
 }
 

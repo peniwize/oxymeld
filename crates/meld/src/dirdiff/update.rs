@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// For how long a task may keep the window from reacting.
-const SLICE: Duration = Duration::from_millis(10);
+pub(crate) const SLICE: Duration = Duration::from_millis(10);
 
 /// How many messages of a scan can wait until they are shown.
 const MAX_MESSAGES: usize = 64;
@@ -44,7 +44,10 @@ pub(super) fn fill(text: &str, values: &[(&str, &str)]) -> String {
 
 /// Receive from another thread, while the window remains responsive.  None if the thread has
 /// ended.
-async fn receive<T>(receiver: &mpsc::Receiver<T>, status: &mut Option<String>) -> Option<T> {
+pub(crate) async fn receive<T>(
+    receiver: &mpsc::Receiver<T>,
+    status: &mut Option<String>,
+) -> Option<T> {
     loop {
         match receiver.recv_timeout(SLICE) {
             Ok(value) => return Some(value),
@@ -59,7 +62,7 @@ async fn receive<T>(receiver: &mpsc::Receiver<T>, status: &mut Option<String>) -
 /// Run a function in another thread, while the window remains responsive.
 ///
 /// None if it has panicked, or if there is no other thread.
-pub(super) async fn in_thread<T: Send + 'static>(
+pub(crate) async fn in_thread<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (sender, receiver) = mpsc::channel();
@@ -200,7 +203,11 @@ impl DirDiff {
             time_resolution_ns: self.time_resolution(),
             apply_text_filters: self.apply_text_filters(),
             ignore_blank_lines: self.ignore_blank_lines(),
-            regexes: filters.iter().filter(|f| f.active).filter_map(|f| f.byte_filter.clone()).collect(),
+            regexes: filters
+                .iter()
+                .filter(|f| f.active)
+                .filter_map(|f| f.byte_filter.clone())
+                .collect(),
         }
     }
 
@@ -292,7 +299,11 @@ impl DirDiff {
                 normalise_encoding: option("folder-normalize-encoding"),
             },
             comparer: self.comparer(),
-            name_filters: filters.iter().filter(|f| f.active).filter_map(|f| f.filter.clone()).collect(),
+            name_filters: filters
+                .iter()
+                .filter(|f| f.active)
+                .filter_map(|f| f.filter.clone())
+                .collect(),
             states: imp.state_filters.borrow().clone(),
             ignore_symlinks: self.ignore_symlinks(),
         }
@@ -351,8 +362,7 @@ impl DirDiff {
                 }
                 Message::Listing(listing) => {
                     let Some((folder, path)) = progress.next() else { return };
-                    let rows =
-                        Self::insert_rows(&this, &folder, &listing, &mut started).await;
+                    let rows = Self::insert_rows(&this, &folder, &listing, &mut started).await;
                     let Some(rows) = rows else { return };
                     let Some(obj) = this.upgrade() else { return };
                     obj.folder_filled(&mut progress, folder, path, &listing, rows);
@@ -387,7 +397,9 @@ impl DirDiff {
         let Some(obj) = this.upgrade() else { return };
         obj.imp().force_cursor_recalculate.set(true);
         let root = TreePath::from_indicesv(&progress.root_path);
-        if obj.model().iter(&root).is_some() {
+        let model = obj.model();
+        // It is another row if the folder has been removed because there is nothing to show.
+        if model.iter(&root).is_some_and(|row| model.value_path(&row, 0).is_some()) {
             set_cursor(&obj.views()[0], &root);
         }
     }

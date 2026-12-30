@@ -118,7 +118,11 @@ fn nanoseconds(seconds: f64) -> i128 {
         }
         _ => 0,
     };
-    if seconds < 0.0 { -magnitude } else { magnitude }
+    if seconds < 0.0 {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 type Digest = (u64, u64);
@@ -148,7 +152,11 @@ impl Comparer {
     }
 
     fn active_regexes(&self) -> &[BytesRegex] {
-        if self.apply_text_filters { &self.regexes } else { &[] }
+        if self.apply_text_filters {
+            &self.regexes
+        } else {
+            &[]
+        }
     }
 
     /// Whether files are the same.  `stats` describe the files.

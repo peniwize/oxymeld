@@ -411,6 +411,7 @@ dependencies = [
  "meld-vc",
  "memchr",
  "pyre",
+ "serde_json",
  "siphasher",
  "sourceview4",
 ]

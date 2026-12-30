@@ -55,10 +55,13 @@ def correct_original():
         return files_same(*args, **kwargs)
 
     dirdiff._files_same = without_cache
-    # Rows without a file cannot be marked, but the attempt changes what is enabled.
+    # Rows without a file cannot be marked, but the attempt changes what is enabled.  Nothing
+    # can be marked if the row that was marked has vanished.
     mark = DirDiff.action_mark
 
     def checked_mark(self, *args):
+        if self.marked and not self.marked.row.valid():
+            self.marked = None
         pane = self._get_focused_pane()
         paths = self._get_selected_paths(pane) if pane is not None else []
         if paths and self.model.value_path(self.model.get_iter(paths[0]), pane):
@@ -165,8 +168,8 @@ def correct_original():
 START = 1_600_000_000
 NAMES = ["a", "b", "B", "c.txt", "C.txt", " c.txt", "d&e", "f<g>", "h.o", "\u00e9", "e\u0301",
          "\u00c9", "i~", "j\nk", "z.bak", "CVS"]
-CONTENTS = [b"", b"x\n", b"y\n", b"x\r\n", b"x", b"x\n\ny\n", b"x\ny\n", b"\n\nx\ny", b"\0x", b"\0y",
-            b"# 1\nx\n", b"# 2\nx\n", b"x" * 70000 + b"\r\ny", b"x" * 70000 + b"\ny",
+CONTENTS = [b"", b"x\n", b"y\n", b"x\r\n", b"x", b"x\n\ny\n", b"x\ny\n", b"\n\nx\ny", b"\0x",
+            b"\0y", b"# 1\nx\n", b"# 2\nx\n", b"x" * 70000 + b"\r\ny", b"x" * 70000 + b"\ny",
             b"x" * 70000 + b"\ny\n\n"]
 
 

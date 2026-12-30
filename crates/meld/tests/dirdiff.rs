@@ -11,6 +11,7 @@ use gtk::prelude::*;
 use gtk::{gio, glib, TreeIter, TreePath};
 use meld::dirdiff::DirDiff;
 use meld::melddoc::{DiffRequest, MeldDocExt};
+use meld::treehelpers::next_sibling;
 use meld::{settings, style, tree::DiffTreeStore};
 use meld_core::task::Step;
 use std::cell::{Cell, RefCell};
@@ -148,16 +149,14 @@ impl Side {
             row: Option<TreeIter>,
             rows: &mut Vec<TreePath>,
         ) {
-            let Some(row) = row else { return };
-            loop {
+            let mut next = row;
+            while let Some(row) = next {
                 let path = model.path(&row).unwrap();
                 rows.push(path.clone());
                 if view.row_expanded(&path) {
                     visit(view, model, model.iter_children(Some(&row)), rows);
                 }
-                if !model.iter_next(&row) {
-                    return;
-                }
+                next = next_sibling(model, &row);
             }
         }
         let mut rows = Vec::new();
@@ -202,7 +201,10 @@ impl Side {
             "auto" => {
                 let doc = self.doc.downgrade();
                 let imp = self.doc.implementation();
-                imp.base().unwrap().scheduler.add_once(move || doc.upgrade().unwrap().auto_compare());
+                imp.base()
+                    .unwrap()
+                    .scheduler
+                    .add_once(move || doc.upgrade().unwrap().auto_compare());
             }
             "activate" => {
                 if let Some(path) = TreeViewExt::cursor(&self.views[0]).0 {
@@ -259,18 +261,20 @@ impl Side {
     }
 
     fn dump_rows(&self, model: &DiffTreeStore, row: Option<TreeIter>) {
-        let Some(row) = row else { return };
-        loop {
+        let mut next = row;
+        while let Some(row) = next {
             for (pane, view) in self.views.iter().enumerate() {
                 let state = show(model.state(&row, pane).map(|s| s as i32));
-                let file = show(model.value_path(&row, pane).map(|p| p.to_str().unwrap().to_owned()));
+                let file =
+                    show(model.value_path(&row, pane).map(|p| p.to_str().unwrap().to_owned()));
                 let path = model.path(&row).unwrap();
-                self.log.print(format!("row {path} {pane} {file} {state} {}", cells(view, model, &row)));
+                self.log.print(format!(
+                    "row {path} {pane} {file} {state} {}",
+                    cells(view, model, &row)
+                ));
             }
             self.dump_rows(model, model.iter_children(Some(&row)));
-            if !model.iter_next(&row) {
-                return;
-            }
+            next = next_sibling(model, &row);
         }
     }
 }
@@ -334,8 +338,9 @@ fn dump_files(log: &Log, folder: &Path) {
         let when = if when < START as f64 + 1000.0 { format!("{when:?}") } else { "now".into() };
         let size = if s.is_dir() { String::new() } else { s.len().to_string() };
         let link = std::fs::read_link(path).unwrap_or_default();
-        let name = String::from_utf8_lossy(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
-            .replace('\u{fffd}', "\\udcff");
+        let name =
+            String::from_utf8_lossy(std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()))
+                .replace('\u{fffd}', "\\udcff");
         log.print(format!("file {name} 0o{:o} {size} {when} {}", s.mode(), link.display()));
     }
     for path in paths.iter().filter(|p| p.is_dir() && !p.is_symlink()) {
@@ -413,9 +418,100 @@ fn run_case(folder: &Path) {
     std::fs::write(folder.join("rust.txt"), &*log.text.borrow()).unwrap();
 }
 
+/// Do things while others are still being done, or have been stopped by the user.  At the end all
+/// must be as in a comparison that has just been opened.
+fn interrupt(folder: &Path, seed: u32) -> bool {
+    let top = folder.join("rust").to_str().unwrap().to_owned();
+    let log = Rc::new(Log { folder: top, text: RefCell::default() });
+    let answering = answer(&log);
+    let panes = std::fs::read_to_string(folder.join("ops")).unwrap()[..1].parse().unwrap();
+    let mut state = seed.wrapping_mul(2654435761) | 1;
+    let mut random = |n: u32| {
+        // xorshift
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state % n
+    };
+    let side = Side::open(&log, panes);
+    let imp = side.doc.implementation();
+    let scheduler = &imp.base().unwrap().scheduler;
+    for _ in 0..60 {
+        match random(9) {
+            0..=2 => {
+                let pane = random(panes as u32).to_string();
+                let rows = [random(50).to_string(), random(50).to_string()];
+                side.act("select", &[&pane, &rows[0], &rows[1]]);
+            }
+            3 => scheduler.remove_all_tasks(),
+            4 => side.act("action", &["refresh"]),
+            5 => side.act("touch", &[]),
+            i => {
+                let copy = ["folder-copy-right", "folder-copy-left", "folder-delete"];
+                side.act("action", &[copy[i as usize - 6]]);
+            }
+        }
+        for _ in 0..random(12) {
+            if gtk::events_pending() {
+                gtk::main_iteration();
+            }
+            if scheduler.tasks_pending() {
+                scheduler.iteration();
+            }
+        }
+    }
+    side.run();
+    side.act("action", &["refresh"]);
+    side.run();
+    // The pane with the focus decides about the actions.
+    side.act("select", &["0", "0"]);
+    side.run();
+    log.text.borrow_mut().clear();
+    side.dump();
+    let actual = log.text.take();
+    let other = Side::open(&log, panes);
+    other.run();
+    other.act("select", &["0", "0"]);
+    other.run();
+    log.text.borrow_mut().clear();
+    other.dump();
+    let expected = log.text.take();
+    for side in [side, other] {
+        // Also while files are being copied
+        side.act("select", &["0", "1", "2"]);
+        side.act("action", &["folder-copy-right"]);
+        let closed = Rc::new(Cell::new(false));
+        let c = closed.clone();
+        side.doc.connect_local("close", false, move |_| {
+            c.set(true);
+            None
+        });
+        side.doc.implementation().on_delete_event();
+        while !closed.get() {
+            gtk::main_iteration();
+        }
+        let weak = side.doc.downgrade();
+        unsafe { side.window.destroy() };
+        drop(side);
+        while gtk::events_pending() {
+            gtk::main_iteration();
+        }
+        assert!(weak.upgrade().is_none(), "the document is still there");
+    }
+    answering.remove();
+    let is_same = expected == actual;
+    if !is_same {
+        println!("seed {seed}: different after being interrupted");
+        let both = expected.lines().zip(actual.lines()).filter(|(a, b)| a != b).take(4);
+        both.for_each(|(a, b)| println!("  - {a}\n  + {b}"));
+    }
+    is_same
+}
+
 fn main() {
     let dir = env!("CARGO_MANIFEST_DIR");
-    let top = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dirdiff-{}", std::process::id()));
+    let top =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("dirdiff-{}", std::process::id()));
     // Files are moved to the trash in this home directory.
     std::fs::create_dir_all(top.join("home")).unwrap();
     std::env::set_var("HOME", top.join("home"));
@@ -428,7 +524,11 @@ fn main() {
     let (first, last) = seeds.split_once('-').unwrap();
     let (first, last): (u32, u32) = (first.parse().unwrap(), last.parse().unwrap());
     let python = Command::new("python3")
-        .args(["-B", &format!("{dir}/tests/dirdiff.py"), &format!("{dir}/../../reference/meld-3.24.1")])
+        .args([
+            "-B",
+            &format!("{dir}/tests/dirdiff.py"),
+            &format!("{dir}/../../reference/meld-3.24.1"),
+        ])
         .args([top.to_str().unwrap(), &first.to_string(), &(last - first + 1).to_string()])
         .output()
         .unwrap();
@@ -441,6 +541,7 @@ fn main() {
         run_case(&folder);
         let read = |name| std::fs::read_to_string(folder.join(name)).unwrap();
         failed += u32::from(!compare(seed, &read("python.txt"), &read("rust.txt")));
+        failed += u32::from(!interrupt(&folder, seed));
     }
     if failed > 0 {
         println!("{failed} of {} cases differ; see {}", last - first + 1, top.display());

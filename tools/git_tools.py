@@ -163,12 +163,13 @@ def side(program, name, out):
 
     quiet = subprocess.DEVNULL
     log = open(home / "log", "w+")
+    wm = subprocess.Popen(["openbox", "--sm-disable"], stdout=quiet, stderr=quiet)
+    time.sleep(1)  # so that it starts no more processes
     pathlib.Path("/proc/sys/kernel/ns_last_pid").write_text("1000")
     tool = subprocess.Popen(["git", *command.split()], stdin=subprocess.PIPE, stdout=log,
                             stderr=subprocess.STDOUT, text=True)
     tool.stdin.write(answers)
     tool.stdin.close()
-    wm = subprocess.Popen(["openbox", "--sm-disable"], stdout=quiet, stderr=quiet)
     for number, keys in enumerate(windows):
         if not until(lambda: visible() or tool.poll() is not None) or tool.poll() is not None:
             print(f"window {number} did not appear")

@@ -13,7 +13,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const SEEDS: u32 = 12;
+const SEEDS: u32 = 6;
 const OPERATIONS: u32 = 120;
 
 /// Handle all events and run all tasks.

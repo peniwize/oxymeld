@@ -1,5 +1,6 @@
 //! Copying and deleting.
 
+use super::scan::text_for_filter;
 use super::update::{fill, in_thread};
 use super::DirDiff;
 use crate::iohelpers::trash_or_confirm;
@@ -16,6 +17,7 @@ use meld_core::task::Step;
 use meld_vc::ospath::{basename, dirname, exists, isdir, isfile};
 use pyre::repr_str;
 use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 /// A file or folder that is to be copied.
@@ -25,9 +27,25 @@ struct Copy {
     dst: OsString,
 }
 
+/// Python's `repr` for a path, which has a surrogate for each byte that is not valid UTF-8.
+fn repr_path(path: &OsString) -> String {
+    let mut bytes = path.as_bytes().utf8_chunks().flat_map(|chunk| {
+        let real = chunk.valid().chars().filter(|&c| c == char::REPLACEMENT_CHARACTER);
+        real.map(|_| None).chain(chunk.invalid().iter().map(|&b| Some(b)))
+    });
+    let mut out = String::new();
+    for c in repr_str(&text_for_filter(path)).chars() {
+        match (c, if c == char::REPLACEMENT_CHARACTER { bytes.next().flatten() } else { None }) {
+            (_, Some(byte)) => out += &format!("\\udc{byte:02x}"),
+            (c, None) => out.push(c),
+        }
+    }
+    out
+}
+
 /// Python's text for an error.
 fn describe(error: &CopyError) -> String {
-    let name = |path: &OsString| repr_str(&path.to_string_lossy());
+    let name = repr_path;
     match error {
         CopyError::System(code, paths) => {
             let names: Vec<_> = paths.iter().map(name).collect();

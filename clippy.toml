@@ -1,0 +1,6 @@
+# They change the row behind a shared reference, so that optimised code can use the old one and loop
+# forever.  Use `treehelpers::next_sibling` and `previous_sibling`.
+disallowed-methods = [
+    "gtk::prelude::TreeModelExt::iter_next",
+    "gtk::prelude::TreeModelExt::iter_previous",
+]

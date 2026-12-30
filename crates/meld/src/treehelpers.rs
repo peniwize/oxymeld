@@ -1,5 +1,6 @@
 //! Walking through tree models; a port of `meld/treehelpers.py`.
 
+use gtk::glib::translate::*;
 use gtk::prelude::*;
 use gtk::{TreeIter, TreePath};
 
@@ -32,15 +33,36 @@ pub fn refocus_deleted_path(model: &impl IsA<Model>, path: &TreePath) -> Option<
     None
 }
 
+/// The row after this one in the same folder.
+///
+/// To be used in place of `TreeModelExt::iter_next`.  That one changes the row it gets, but takes
+/// it by a shared reference, so that the compiler relies on it remaining the same: in optimised
+/// programs the caller then goes on with the old row, forever.
+pub fn next_sibling(model: &impl IsA<Model>, row: &TreeIter) -> Option<TreeIter> {
+    let mut next = *row;
+    let model = model.as_ref().to_glib_none();
+    // SAFETY: both are valid, and GTK changes nothing but our own copy of the row.
+    let found = unsafe { gtk::ffi::gtk_tree_model_iter_next(model.0, next.to_glib_none_mut().0) };
+    (found != 0).then_some(next)
+}
+
+/// The row before this one in the same folder; see [`next_sibling`].
+pub fn previous_sibling(model: &impl IsA<Model>, row: &TreeIter) -> Option<TreeIter> {
+    let mut previous = *row;
+    let (model, iter) = (model.as_ref().to_glib_none(), previous.to_glib_none_mut());
+    // SAFETY: both are valid, and GTK changes nothing but our own copy of the row.
+    let found = unsafe { gtk::ffi::gtk_tree_model_iter_previous(model.0, iter.0) };
+    (found != 0).then_some(previous)
+}
+
 /// The next row in the order in which a fully expanded tree shows them.
 pub fn next_row(model: &impl IsA<Model>, row: &TreeIter) -> Option<TreeIter> {
     if let Some(child) = model.iter_children(Some(row)) {
         return Some(child);
     }
-    let mut row = row.clone();
+    let mut row = *row;
     loop {
-        let next = row.clone();
-        if model.iter_next(&next) {
+        if let Some(next) = next_sibling(model, &row) {
             return Some(next);
         }
         row = model.iter_parent(&row)?;
@@ -49,10 +71,9 @@ pub fn next_row(model: &impl IsA<Model>, row: &TreeIter) -> Option<TreeIter> {
 
 /// The previous row in the order in which a fully expanded tree shows them.
 pub fn previous_row(model: &impl IsA<Model>, row: &TreeIter) -> Option<TreeIter> {
-    let mut previous = row.clone();
-    if !model.iter_previous(&previous) {
+    let Some(mut previous) = previous_sibling(model, row) else {
         return model.iter_parent(row);
-    }
+    };
     while let n @ 1.. = model.iter_n_children(Some(&previous)) {
         previous = model.iter_nth_child(Some(&previous), n - 1)?;
     }

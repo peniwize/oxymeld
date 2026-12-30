@@ -39,9 +39,8 @@ pub fn format_date(timestamp: f64) -> String {
     let format: &CStr = c"%a %d %b %Y %H:%M:%S";
     let mut buffer = [0u8; 256];
     // SAFETY: the buffer is passed with its size, and strftime terminates the text.
-    let size = unsafe {
-        libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), format.as_ptr(), &tm)
-    };
+    let size =
+        unsafe { libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), format.as_ptr(), &tm) };
     CString::new(&buffer[..size])
         .map(|text| text.to_string_lossy().into_owned())
         .unwrap_or_default()

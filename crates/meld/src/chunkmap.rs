@@ -2,6 +2,7 @@
 
 use crate::settings::meld_settings;
 use crate::style::{common_theme, ColourMap};
+use crate::treehelpers::next_sibling;
 use crate::ui::gtkutil::{iter_at_location, set_source};
 use glib::Properties;
 use gtk::cairo::{self, Context};
@@ -441,7 +442,13 @@ mod tree_imp {
         }
 
         fn size_allocate(&self, allocation: &gtk::Allocation) {
-            clear_cached_map(self);
+            // With very many rows GTK allocates hundreds of times while it finds out their
+            // heights.  The original draws a new map each time, which here only depends on the
+            // rows and on its size.
+            let old = self.obj().allocation();
+            if (old.width(), old.height()) != (allocation.width(), allocation.height()) {
+                clear_cached_map(self);
+            }
             self.parent_size_allocate(allocation);
         }
 
@@ -488,15 +495,18 @@ mod tree_imp {
             let mut parents = Vec::new();
             while let Some(row) = next {
                 tags.push(row_tag.as_ref().and_then(|f| f(model, &row)));
-                let is_expanded = model.path(&row).is_some_and(|path| view.row_expanded(&path));
-                next = model.iter_children(Some(&row)).filter(|_| is_expanded);
+                // Only for rows with children, as finding a path takes long in large folders.
+                let is_expanded = |_: &gtk::TreeIter| {
+                    model.path(&row).is_some_and(|path| view.row_expanded(&path))
+                };
+                next = model.iter_children(Some(&row)).filter(is_expanded);
                 let is_top = parents.is_empty() && next.is_none();
                 if next.is_some() {
                     parents.push(row);
                 } else if !is_top {
-                    next = Some(row).filter(|row| model.iter_next(row));
+                    next = next_sibling(model, &row);
                     while next.is_none() && parents.len() > 1 {
-                        next = parents.pop().filter(|row| model.iter_next(row));
+                        next = parents.pop().and_then(|row| next_sibling(model, &row));
                     }
                 }
             }

@@ -33,8 +33,21 @@ pub struct CanonicalListing<T> {
 }
 
 /// Python's `str.strip`.
-fn strip(text: &str) -> &str {
+pub fn strip(text: &str) -> &str {
     text.trim_matches(|c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c))
+}
+
+/// What names have in common that are to be matched with each other.
+pub fn canonical_name(name: &str, options: ComparisonOptions) -> String {
+    let mut key = name.to_owned();
+    if options.ignore_case {
+        key = key.to_lowercase();
+    }
+    if options.normalise_encoding && !key.is_ascii() {
+        // Composed or decomposed does not matter, as this is only for matching.
+        key = glib::normalize(&key, glib::NormalizeMode::DefaultCompose).into();
+    }
+    key
 }
 
 impl<T> CanonicalListing<T> {
@@ -50,14 +63,7 @@ impl<T> CanonicalListing<T> {
     }
 
     pub fn add(&mut self, pane: usize, name: &str, data: T) {
-        let mut key = name.to_owned();
-        if self.options.ignore_case {
-            key = key.to_lowercase();
-        }
-        if self.options.normalise_encoding && !key.is_ascii() {
-            // Composed or decomposed does not matter, as this is only for matching.
-            key = glib::normalize(&key, glib::NormalizeMode::DefaultCompose).into();
-        }
+        let key = canonical_name(name, self.options);
         let stripped = strip(&key);
         match self.stripped.get(stripped) {
             Some(other) if *other != key => self.whitespace.push((pane, name.to_owned())),
@@ -157,7 +163,7 @@ fn printable(name: &OsStr) -> String {
 }
 
 /// One character for each byte that is not valid, as Python has it when matching a filter.
-fn text_for_filter(name: &OsStr) -> String {
+pub(super) fn text_for_filter(name: &OsStr) -> String {
     let mut out = String::new();
     for chunk in name.as_bytes().utf8_chunks() {
         out.push_str(chunk.valid());
@@ -245,9 +251,8 @@ impl Scanner<'_> {
                 if self.cancelled.load(Ordering::Relaxed) {
                     return Err(Cancelled);
                 }
-                let matches = |text: &str| {
-                    self.scan.name_filters.iter().any(|f| f.is_match_at_start(text))
-                };
+                let matches =
+                    |text: &str| self.scan.name_filters.iter().any(|f| f.is_match_at_start(text));
                 let Some(name) = entry.to_str() else {
                     if !matches(&text_for_filter(&entry)) {
                         invalid.push((pane, folder.clone(), printable(&entry)));

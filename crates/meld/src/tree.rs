@@ -249,11 +249,7 @@ impl DiffTreeStore {
     }
 
     /// Add a row at the end for the given file in each pane.
-    pub fn add_entries<P: AsRef<OsStr>>(
-        &self,
-        parent: Option<&TreeIter>,
-        paths: &[P],
-    ) -> TreeIter {
+    pub fn add_entries<P: AsRef<OsStr>>(&self, parent: Option<&TreeIter>, paths: &[P]) -> TreeIter {
         let panes = paths.iter().map(|p| Pane::for_path(p.as_ref())).collect();
         self.insert_row(parent, None, panes)
     }
@@ -312,10 +308,7 @@ impl DiffTreeStore {
     }
 
     /// The nearest changes before and after a row.
-    pub fn find_previous_next_diff(
-        &self,
-        path: &TreePath,
-    ) -> (Option<TreePath>, Option<TreePath>) {
+    pub fn find_previous_next_diff(&self, path: &TreePath) -> (Option<TreePath>, Option<TreePath>) {
         // TODO of the original: matching on the first pane only is very poor
         previous_next_paths(self, path, |row| {
             !matches!(self.state(row, 0), Some(State::Normal | State::NoChange | State::Empty))
@@ -391,7 +384,8 @@ pub fn set_model(view: &gtk::TreeView, model: &DiffTreeStore) {
 }
 
 /// Python's `str.islower`.
-fn is_lower(text: &str) -> bool {
+#[doc(hidden)]
+pub fn is_lower(text: &str) -> bool {
     let is_title = |c| {
         matches!(c, '\u{1c5}' | '\u{1c8}' | '\u{1cb}' | '\u{1f2}' | '\u{1f88}'..='\u{1f8f}'
             | '\u{1f98}'..='\u{1f9f}' | '\u{1fa8}'..='\u{1faf}' | '\u{1fbc}' | '\u{1fcc}'
@@ -410,7 +404,11 @@ fn matches_search(model: &gtk::TreeModel, key: &str, row: &TreeIter) -> bool {
     store.value_paths(row).into_iter().flatten().any(|path| {
         let text = if key.contains('/') { path } else { basename(&path) };
         let text = text.to_string_lossy();
-        if ignore_case { text.to_lowercase().contains(key) } else { text.contains(key) }
+        if ignore_case {
+            text.to_lowercase().contains(key)
+        } else {
+            text.contains(key)
+        }
     })
 }
 
