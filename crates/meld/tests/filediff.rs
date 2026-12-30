@@ -244,6 +244,7 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
 fn main() {
     common::init();
     meld::register_resources().unwrap();
+    meld::style::add_search_path();
     settings::create_settings().unwrap();
     gtk::IconTheme::default().unwrap().add_resource_path("/org/gnome/meld/icons");
     settings::settings().set_boolean("ignore-blank-lines", false).unwrap();

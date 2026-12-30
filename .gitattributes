@@ -1,0 +1,2 @@
+# Never convert line ends: the reference and the test data must stay as they are.
+* -text
