@@ -1,0 +1,12 @@
+[package]
+name = "pyre"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Python's `re` module for Rust, and the parts of Meld built on it"
+
+[dependencies]
+log = "0.4"
+memchr = "2"
+# Only used to unpack the character name list for `\N{...}`.
+miniz_oxide = { version = "0.8", features = ["with-alloc"] }

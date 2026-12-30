@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = ["crates/meld-core", "crates/pyre", "crates/meld-vc", "crates/meld"]
+
+[workspace.package]
+version = "3.24.1"
+edition = "2021"
+license = "GPL-2.0-or-later"
+
+# Fast edit/test cycle: optimised dependencies are built once, with no debuginfo.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
