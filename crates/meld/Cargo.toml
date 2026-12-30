@@ -61,3 +61,7 @@ harness = false
 [[test]]
 name = "folders"
 harness = false
+
+[[test]]
+name = "vcview"
+harness = false

@@ -12,6 +12,7 @@ use crate::{file_arg, ospath, Core, Plugin, Result, Runner, State, Vc, VcError};
 /// How many bytes of file names to give to one command; the system allows about 2 MB.
 const MAX_ARGS: usize = 256 * 1024;
 
+#[derive(Clone)]
 pub struct Cvs(Core);
 
 impl Cvs {
@@ -86,6 +87,9 @@ fn find_files(folder: &Path, prefix: &OsStr, found: &mut Vec<OsString>) {
 impl Vc for Cvs {
     fn plugin(&self) -> Plugin {
         Plugin::Cvs
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.0

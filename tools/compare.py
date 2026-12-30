@@ -22,6 +22,8 @@ name, steps, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 out = top / "target/compare" / name
 programs = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/debug/meld"))}
 folder = os.environ.get("COMPARE_FOLDER")
+for old in out.glob("*/*.png"):
+    old.unlink()
 mount = ["unshare", "--map-root-user", "--mount", "sh", "-c", 'mount --bind "$0" /mnt && exec "$@"']
 running = {
     side: subprocess.Popen(
@@ -33,6 +35,8 @@ running = {
     for side, program in programs.items()
 }
 notes = {side: p.communicate()[0] for side, p in running.items()}
+if any(p.returncode for p in running.values()):
+    sys.exit(f"the steps have not been completed: {notes}")
 same = notes["python"] == notes["rust"]
 print("notes equal" if same else f"notes differ:\n{notes['python']}\n--- rust\n{notes['rust']}")
 for side in programs:

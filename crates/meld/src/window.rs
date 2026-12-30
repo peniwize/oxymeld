@@ -644,24 +644,11 @@ impl MeldWindow {
     }
 
     /// Compare a file with its version in the repository, without a tab for the repository.
-    fn open_single_file(&self, file: &gio::File) {
-        let Some(path) = file.path() else { return };
+    fn open_single_file(&self, file: &gio::File) -> Result<(), String> {
+        let Some(path) = file.path() else { return Ok(()) };
         let doc = VcView::new();
-        let scheduler = self.imp().scheduler.clone();
-        if let Some(base) = doc.implementation().base() {
-            // Runs after the tasks of the document, and keeps it until then.
-            let (window_scheduler, doc) = (scheduler.clone(), doc.clone());
-            scheduler.add_once(move || {
-                if let Some(base) = doc.implementation().base() {
-                    window_scheduler.remove_scheduler(&base.scheduler);
-                }
-            });
-            scheduler.add_scheduler(&base.scheduler);
-        }
-        doc.set_location(Some(&path));
-        doc.refresh_vc_state();
         self.connect_create_diff(&doc);
-        doc.run_diff(&path);
+        doc.compare_single_file(&path)
     }
 
     pub fn open_paths(
@@ -676,7 +663,7 @@ impl MeldWindow {
                 let file = file.as_ref().filter(|f| f.query_exists(gio::Cancellable::NONE));
                 let file = file.ok_or_else(|| tr("Cannot compare a non-existent file"))?;
                 if !is_directory(file) {
-                    self.open_single_file(file);
+                    self.open_single_file(file)?;
                     return Ok(None);
                 }
                 self.append_vcview(Some(file), auto_compare).upcast()

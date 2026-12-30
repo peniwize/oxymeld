@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, split_records, Core, Plugin, Result, Runner, State, Vc, VcError};
 
+#[derive(Clone)]
 pub struct Mercurial(Core);
 
 impl Mercurial {
@@ -31,6 +32,9 @@ fn state_of(key: u8) -> Option<State> {
 impl Vc for Mercurial {
     fn plugin(&self) -> Plugin {
         Plugin::Mercurial
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.0

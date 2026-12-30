@@ -14,7 +14,7 @@ use gtk::{gdk, gio, glib};
 use meld_core::i18n::tr;
 use meld_core::optparse::{Parsed, Parser};
 use std::cell::RefCell;
-use std::ffi::{OsStr, OsString};
+use std::ffi::{CString, OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
@@ -129,6 +129,22 @@ impl Default for MeldApp {
             gtk::StyleContext::add_provider_for_screen(&screen, &provider, priority);
         }
         app
+    }
+}
+
+impl MeldApp {
+    /// Like `run`, which cannot handle arguments that are not UTF-8.
+    pub fn run_with_command_line(&self) -> i32 {
+        use glib::translate::ToGlibPtr;
+        let arguments: Vec<_> = std::env::args_os()
+            .map(|a| CString::new(a.into_vec()).expect("arguments cannot contain a zero"))
+            .collect();
+        let mut pointers: Vec<_> = arguments.iter().map(|a| a.as_ptr().cast_mut()).collect();
+        let count = pointers.len() as i32;
+        pointers.push(std::ptr::null_mut());
+        let app: &gio::Application = self.upcast_ref();
+        // SAFETY: GLib copies the list and does not change the texts.
+        unsafe { gio::ffi::g_application_run(app.to_glib_none().0, count, pointers.as_mut_ptr()) }
     }
 }
 

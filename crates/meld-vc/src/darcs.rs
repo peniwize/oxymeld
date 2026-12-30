@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, split_records, Core, Plugin, Result, Runner, State, Vc, VcError};
 
+#[derive(Clone)]
 pub struct Darcs {
     core: Core,
     /// Old names of renamed files by new name
@@ -65,6 +66,9 @@ fn parse(record: &[u8]) -> Option<(&[u8], &[u8])> {
 impl Vc for Darcs {
     fn plugin(&self) -> Plugin {
         Plugin::Darcs
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.core

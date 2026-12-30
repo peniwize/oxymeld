@@ -247,7 +247,15 @@ impl FileDiff {
             }
             Self::diff_files(weak.clone(), false).await;
             Self::upgrade_then(&weak, |obj| {
-                obj.view(usize::from(obj.num_panes() > 1)).grab_focus();
+                let view = obj.view(usize::from(obj.num_panes() > 1));
+                let window_is_shown = view.toplevel().is_some_and(|w| w.is_mapped());
+                if window_is_shown && !view.is_mapped() {
+                    // The original also takes the focus from another tab, and what the user types
+                    // there then goes to this one.
+                    obj.imp().needs_focus.set(true);
+                } else {
+                    view.grab_focus();
+                }
             });
         });
     }

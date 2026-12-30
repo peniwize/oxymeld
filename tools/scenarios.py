@@ -4,11 +4,13 @@
 usage: scenarios.py [NAME...]     (all if none is given; pictures are in target/compare/NAME)
 """
 import concurrent.futures
+import contextlib
 import json
 import os
 import pathlib
 import subprocess
 import sys
+import tempfile
 import time
 
 top = pathlib.Path(__file__).resolve().parents[1]
@@ -37,6 +39,48 @@ FILES = {
     "wide1.txt": "word " * 80 + "\nshort\n",
     "wide2.txt": "word " * 60 + "changed " + "word " * 19 + "\nshort\n",
 }
+
+
+def prepare_repository(folder):
+    """A git repository with files in all states"""
+    path = lambda name: folder / name  # noqa: E731
+
+    def git(*args, ok=(0,)):
+        # Not in a repository above, whatever happens
+        env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(folder.parent), "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_AUTHOR_DATE": "2024-01-02T03:04:05Z", "GIT_COMMITTER_DATE": "2024-01-02T03:04:05Z"}
+        done = subprocess.run(["git", "-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                               *args], env=env, capture_output=True, text=True)
+        assert done.returncode in ok, done.stderr
+
+    git("init", "-q", "-b", "main")
+    path("sub").mkdir()
+    names = ["changed.py", "missing.txt", "removed.txt", "old name.txt", "conflict.txt", "sub/plain.txt", "ünï.txt", "same.txt"]
+    for name in names:
+        path(name).write_text(FILES["a.py"] + f"{name}\n")
+    path(".gitignore").write_text("*.ignored\n")
+    git("add", ".")
+    git("commit", "-qm", "first")
+    git("checkout", "-qb", "other")
+    path("conflict.txt").write_text(FILES["b.py"])
+    git("commit", "-qam", "theirs")
+    git("checkout", "-q", "main")
+    path("conflict.txt").write_text(FILES["c.py"])
+    git("commit", "-qam", "ours")
+    git("merge", "-q", "other", ok=(1,))
+    git("rm", "-q", "removed.txt")
+    git("mv", "old name.txt", "new name.txt")
+    path("missing.txt").unlink()
+    path("changed.py").write_text(FILES["b.py"])
+    for name in ("sub/plain.txt", "ünï.txt"):
+        path(name).write_text(FILES["b.py"])
+    path("added.txt").write_text("added\n")
+    git("add", "added.txt")
+    path("untracked.txt").write_text("new\n")
+    path("x.ignored").write_text("ignored\n")
+    for file in folder.rglob("*"):
+        if ".git" not in file.parts:
+            os.utime(file, (1.7e9, 1.7e9))
 
 
 def click(x, y, button=1):
@@ -72,6 +116,10 @@ SCENARIOS = {
     "blank": (["-n"], [shot(1), click(300, 400), shot(2)]),
     "file-changed": (AB, [*DOWN, ["sh", "echo new >> /mnt/a.py"], ["wait", 1500], REDRAW, shot(1)]),
     "file-changed-edited": (AB, [*DOWN, ["type", "zz"], ["sh", "echo new >> /mnt/b.py"], ["wait", 1500], REDRAW, shot(1)]),
+    "file-replaced": (AB, [*DOWN, ["sh", "(cat /mnt/a.py; echo new) > /mnt/new && mv /mnt/new /mnt/a.py"],
+                           ["wait", 1500], REDRAW, shot(1)]),
+    "file-saved": (AB, [*DOWN, *key("alt+Right"), *key("ctrl+s"), ["wait", 1500], REDRAW, shot(1),
+                        ["sh", "cksum /mnt/a.py /mnt/b.py && echo new >> /mnt/b.py"], ["wait", 1500], REDRAW, shot(2)]),
     "file-deleted": (AB, [*DOWN, ["sh", "rm /mnt/a.py"], ["wait", 1500], shot(1), *key("alt+Left"), shot(2)]),
     "gutter-shift": (AB, [*DOWN, ["hold", "Shift_L"], shot(1), click(485, 278), ["release", "Shift_L"], shot(2)]),
     "gutter-ctrl": (AB, [*DOWN, ["hold", "Control_L"], shot(1), click(485, 278), shot("menu"),
@@ -88,6 +136,25 @@ SCENARIOS = {
     "dark": (ABC, [*DOWN, shot(1), *key("alt+Down", "ctrl+f"), shot(2)],
              "prefer-dark-theme=true\nstyle-scheme='cobalt'\nshow-line-numbers=true\n"
              "highlight-syntax=true\nhighlight-current-line=true\ndraw-spaces=['space', 'tab']"),
+    "drop-text": (AB, [["drop", 250, 400, "/mnt/c.py"], ["wait", 800], *DOWN, shot(1)]),
+    "drop-label": (AB, [["drop", 750, 112, "/mnt/c.py"], ["wait", 800], *DOWN, shot(1)]),
+    "drop-two": (AB, [["drop", 250, 400, "/mnt/c.py", "/mnt/a.py"], ["wait", 800], *DOWN, shot(1)]),
+    "drop-three": (AB, [["drop", 250, 400, "/mnt/c.py", "/mnt/a.py", "/mnt/b.py"], ["wait", 800], shot(1)]),
+    "drop-window": (AB, [["drop", 500, 65, "/mnt/c.py", "/mnt/a.py"], ["wait", 800], click(700, 500), shot(1)]),  # The original focuses the new tab.
+    "drop-unsaved": (AB, [*DOWN, ["type", "zz"], ["drop", 750, 400, "/mnt/c.py"], shot(1), *key("Escape"), shot(2),
+                          ["drop", 250, 400, "/mnt/c.py"], ["wait", 800], shot(3)]),
+    "drop-new": ([], [["drop", 500, 400, "/mnt/c.py", "/mnt/a.py"], ["wait", 800], shot(1)]),
+    "vc": (["REPOSITORY"], [shot(1), ["key", "F8"], shot("all"), ["key", "F9"], shot("console"),
+                            *key("Down", "Down"), shot("selected"), click(300, 300, 3), shot("menu")]),
+    "vc-compare": (["REPOSITORY"], [*key("alt+Down", "Return"), ["wait", 1000], *DOWN, shot(1), *key("ctrl+w"),
+                                    *key("alt+Down", "Return"), ["wait", 1000], *DOWN, shot(2)]),
+    "vc-commit": (["REPOSITORY"], [*key("Down", "Down", "ctrl+m"), ["wait", 300], shot("dialog"),
+                                       ["type", "A message"], shot("message")],
+                  "vc-show-commit-margin=true\nvc-commit-margin=20\nvc-break-commit-message=true"),
+    "vc-file": (["REPOSITORY/changed.py"], [["wait", 500], *DOWN, shot(1), *key("alt+Down", "alt+Right"), shot(2)]),
+    "vc-file-conflict": (["REPOSITORY/conflict.txt"], [["wait", 500], *DOWN, shot(1)]),
+    "vc-dark": (["REPOSITORY"], [*key("ctrl+a"), shot(1)],
+                "prefer-dark-theme=true\nvc-status-filters=['flatten', 'modified', 'normal', 'unknown', 'ignored']"),
     "margin": (AB, [*DOWN, shot(1)], "show-line-numbers=true\nindent-width=2\nenable-space-drawer=true"),
 }
 
@@ -95,18 +162,29 @@ SCENARIOS = {
 def run(name):
     arguments, steps, settings, environment = (*SCENARIOS[name], "", {})[:4] if len(
         SCENARIOS[name]) == 2 else (*SCENARIOS[name], {})[:4]
+    is_repository = any(a.startswith("REPOSITORY") for a in arguments)
+    # Not in this project, which is a repository
+    temporary = tempfile.TemporaryDirectory() if is_repository else contextlib.nullcontext(data / name)
+    with temporary as root:
+        return run_in(pathlib.Path(root), name, arguments, steps, settings, environment, is_repository)
+
+
+def run_in(root, name, arguments, steps, settings, environment, is_repository):
     for side in ("python", "rust"):
-        folder = data / name / side
+        folder = root / side
         folder.mkdir(parents=True, exist_ok=True)
+        if is_repository:
+            prepare_repository(folder)
+            continue
         for file, text in FILES.items():
             (folder / file).write_text(text)
             os.utime(folder / file, (1.7e9, 1.7e9))
-    arguments = [f"/mnt/{a}" if a in FILES else a for a in arguments]
+    arguments = [f"/mnt/{a}" if a in FILES else a.replace("REPOSITORY", "/mnt") for a in arguments]
     steps = [["wait", LONG], *steps]
     done = subprocess.run(
         [sys.executable, top / "tools/compare.py", name, json.dumps(steps), *arguments],
         env={**os.environ, "MELD_SETTINGS": settings,
-             "COMPARE_FOLDER": f"{data / name}/{{side}}", **environment}, capture_output=True, text=True)
+             "COMPARE_FOLDER": f"{root}/{{side}}", **environment}, capture_output=True, text=True)
     lines = [line for line in done.stdout.splitlines() + done.stderr.splitlines()
              if line != "notes equal" and not line.endswith(": equal")]
     count = done.stdout.count(": equal")
@@ -126,12 +204,17 @@ def run_repeatedly(name):
     return equal, report + (f" (attempt {attempt})" if equal and attempt > 1 else "")
 
 
-program = pathlib.Path(os.environ.get("MELD_RUST", top / "target/debug/meld"))
-print(f"testing {program}, built {time.ctime(program.stat().st_mtime)}")
-names = sys.argv[1:] or list(SCENARIOS)
-good = True
-with concurrent.futures.ThreadPoolExecutor(3) as pool:
-    for equal, report in pool.map(run_repeatedly, names):
-        good &= equal
-        print(report, flush=True)
-sys.exit(not good)
+def main():
+    program = pathlib.Path(os.environ.get("MELD_RUST", top / "target/debug/meld"))
+    print(f"testing {program}, built {time.ctime(program.stat().st_mtime)}")
+    names = sys.argv[1:] or list(SCENARIOS)
+    good = True
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for equal, report in pool.map(run_repeatedly, names):
+            good &= equal
+            print(report, flush=True)
+    sys.exit(not good)
+
+
+if __name__ == "__main__":
+    main()

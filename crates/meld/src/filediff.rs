@@ -150,6 +150,8 @@ mod imp {
         pub(super) cursor: Cell<CursorDetails>,
         /// The pane that had the focus last
         pub(super) focus_pane: Cell<Option<usize>>,
+        /// Whether the comparison was finished in a hidden tab and should get the focus with it
+        pub(super) needs_focus: Cell<bool>,
         pub(super) keymask: Cell<u8>,
         pub(super) meta: RefCell<Meta>,
         pub(super) middle_saved: Cell<bool>,
@@ -252,6 +254,9 @@ mod imp {
         }
 
         fn focus_pane(&self) -> Option<gtk::Widget> {
+            if self.needs_focus.take() {
+                self.focus_pane.set(Some(usize::from(self.obj().num_panes() > 1)));
+            }
             self.focus_pane.get().map(|p| self.obj().view(p).clone().upcast())
         }
 

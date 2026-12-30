@@ -2,7 +2,7 @@
 # Run a command isolated from the user's desktop: usage: headless.sh COMMAND [ARGUMENT...]
 #
 # It gets its own X server (which has no physical keyboard or mouse), D-Bus session, clipboard,
-# home directory and settings, and a low priority.  Input of the user cannot reach the command,
+# home directory and settings, and a low priority.  HEADLESS_SIZE is the size of the screen.  Input of the user cannot reach the command,
 # and the command cannot reach the user's windows, settings, recent files or running Meld.
 set -u
 dir=$(mktemp -d "${TMPDIR:-/tmp}/meld-headless.XXXXXX") || exit 125
@@ -16,7 +16,7 @@ trap 'exit 143' TERM INT
 mkdir -m 700 "$dir/home" "$dir/run"
 
 # The server chooses a free display number itself, so that many can be started at once.
-nice -n 10 Xvfb -displayfd 3 -screen 0 1280x1024x24 -nolisten tcp -noreset \
+nice -n 10 Xvfb -displayfd 3 -screen 0 "${HEADLESS_SIZE:-1280x1024}x24" -nolisten tcp -noreset \
     3>"$dir/display" 2>"$dir/xvfb.log" &
 xvfb=$!
 for _ in $(seq 100); do

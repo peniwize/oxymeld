@@ -91,7 +91,7 @@ fn main() {
     assert_eq!(imp.recent_chooser.uris().len(), 3);
     imp.search_entry.set_text("THREE");
     run_events(500);
-    assert_eq!(imp.recent_chooser.uris(), [merge_uri.clone()]);
+    assert_eq!(imp.recent_chooser.uris(), std::slice::from_ref(&merge_uri));
     let opened = Rc::new(RefCell::new(None));
     let log = opened.clone();
     selector.connect_local("open-recent", false, move |args| {

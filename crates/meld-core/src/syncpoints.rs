@@ -24,10 +24,12 @@ enum PaneState {
     Dangling,
 }
 
+type LineOf<P> = Box<dyn Fn(usize, &P) -> i64>;
+
 /// The points of all panes, of type `P`; `line(pane, point)` gives a point's line.
 pub struct Syncpoints<P> {
     points: Vec<Vec<P>>,
-    line: Box<dyn Fn(usize, &P) -> i64>,
+    line: LineOf<P>,
 }
 
 impl<P: Clone> Syncpoints<P> {

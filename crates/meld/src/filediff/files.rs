@@ -8,7 +8,6 @@ use crate::iohelpers::{find_shared_parent_path, prompt_save_filename};
 use crate::melddoc::{ComparisonState, MeldDocExt};
 use crate::misc::{error_dialog, modal_dialog, Buttons};
 use crate::sourceview::custom_encoding_candidates;
-use crate::vcview::VcView;
 use gio::prelude::{CancellableExt, FileExt};
 use glib::markup_escape_text;
 use gtk::prelude::{
@@ -555,8 +554,7 @@ impl FileDiff {
         if !meta.prompt_resolve || !self.imp().middle_saved.get() {
             return;
         }
-        let parent = meta.parent.and_then(|p| p.upgrade()).and_downcast::<VcView>();
-        let Some(parent) = parent.filter(|p| p.can_resolve()) else { return };
+        let Some(parent) = meta.parent.filter(|p| p.can_resolve()) else { return };
         let response = modal_dialog(
             &tr("Mark conflict as resolved?"),
             &tr("If the conflict was resolved successfully, you may mark it as resolved now."),

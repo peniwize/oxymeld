@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::{ospath, process, Core, Plugin, Result, Vc};
 
+#[derive(Clone)]
 pub struct Null(Core);
 
 impl Null {
@@ -16,6 +17,9 @@ impl Null {
 impl Vc for Null {
     fn plugin(&self) -> Plugin {
         Plugin::Null
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.0

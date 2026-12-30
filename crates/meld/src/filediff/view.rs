@@ -87,8 +87,8 @@ impl FileDiff {
                 map.associate((self.view(left), left), (self.view(left + 1), left + 1), changes);
             }
         }
-        for pane in 0..n {
-            w.file_save_button[pane].set_sensitive(self.buffer(pane).is_modified());
+        for (pane, button) in w.file_save_button.iter().enumerate().take(n) {
+            button.set_sensitive(self.buffer(pane).is_modified());
         }
         self.redraw();
         self.recompute_label();

@@ -55,7 +55,7 @@ fn tagged(buffer: &gtk::TextBuffer, name: &str) -> Vec<i32> {
 fn dimmed(buffer: &gtk::TextBuffer, text: &str) -> Vec<i32> {
     let text: Vec<char> = text.chars().collect();
     let toggles = tagged(buffer, "dimmed");
-    let ranges = toggles.chunks_exact(2).flat_map(|range| range[0]..range[1]);
+    let ranges = toggles.as_chunks().0.iter().flat_map(|&[start, end]| start..end);
     ranges.filter(|&i| !matches!(text[i as usize], '\r' | '\n')).collect()
 }
 

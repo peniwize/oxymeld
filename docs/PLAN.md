@@ -41,6 +41,20 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 7. Large files and memory: measure against Python, then optimise.
 8. Packaging (binary, desktop file, schema, icons, locale, man page), final parity audit.
 
+## State
+
+All phases are done (2026-12-29).  Differences that remain, and those made on purpose, are in
+[DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `MELD_RUST` set to
+the release program `tools/scenarios.py`, `tools/command_line.py`, `tools/git_tools.py` and
+`tools/wayland.py`.  Known gaps in what has been
+tested:
+
+* Pictures of the version control view were compared for git only, not the other systems.
+* Pushing was not tried from the real window, and conflicts were not tested with Darcs.
+* Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
+  KWin or Mutter).  The original's code for macOS and Windows was not ported.
+* The version control test compares with a corrected original; see DIFFERENCES.md.
+
 ## Running tests beside other work
 
 * Start every GUI program, of either version, through `tools/headless.sh`, which isolates it from the desktop.

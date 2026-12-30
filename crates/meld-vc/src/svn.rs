@@ -9,6 +9,7 @@ use meld_core::i18n::tr;
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, Conflict, Core, Plugin, Result, Runner, State, Vc, VcError};
 
+#[derive(Clone)]
 pub struct Subversion(Core);
 
 impl Subversion {
@@ -206,6 +207,9 @@ fn revision_files(path: &OsStr, infix: &str) -> Vec<PathBuf> {
 impl Vc for Subversion {
     fn plugin(&self) -> Plugin {
         Plugin::Subversion
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.0

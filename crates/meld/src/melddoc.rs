@@ -208,7 +208,8 @@ pub struct DiffOptions {
 /// What a version control view tells about a comparison that it opens.
 #[derive(Clone, Default)]
 pub struct Meta {
-    pub parent: Option<glib::WeakRef<glib::Object>>,
+    /// Keeps the view alive, which is needed if it was closed or never shown.
+    pub parent: Option<crate::vcview::VcView>,
     pub prompt_resolve: bool,
     pub tablabel: Option<String>,
     /// Replacements for the labels of the panes; may be empty.

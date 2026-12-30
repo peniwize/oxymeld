@@ -10,6 +10,7 @@ use crate::{
     file_arg, is_under, ospath, split_records, Conflict, Core, Plugin, Result, Runner, State, Vc,
 };
 
+#[derive(Clone)]
 pub struct Bazaar {
     core: Core,
     /// Old paths of renamed files by new path
@@ -65,7 +66,8 @@ fn strip_link_mark(path: OsString) -> OsString {
         return path;
     };
     let stripped = OsStr::from_bytes(stripped);
-    // "@" can also be a part of the name; only the file system can tell.
+    // "@" can also be a part of the name; only the file system can tell.  For something deleted,
+    // it is taken for the mark.
     if Path::new(stripped).is_symlink() || !ospath::lexists(&path) {
         return stripped.to_owned();
     }
@@ -84,6 +86,9 @@ impl Bazaar {
 impl Vc for Bazaar {
     fn plugin(&self) -> Plugin {
         Plugin::Bazaar
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.core

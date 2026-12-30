@@ -2,7 +2,7 @@
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use meld::{app::MeldApp, conf, settings, style};
+use meld::{app::MeldApp, conf, settings, style, vcview};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -29,8 +29,9 @@ fn main() -> ExitCode {
         }
         glib::ControlFlow::Continue
     });
-    let status = app.run();
-    ExitCode::from(status.value() as u8)
+    let status = app.run_with_command_line();
+    vcview::delete_temp_files();
+    ExitCode::from(status as u8)
 }
 
 fn set_up() -> Result<(), String> {

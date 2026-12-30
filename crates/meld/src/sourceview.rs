@@ -779,7 +779,7 @@ impl MeldSourceView {
         if let Some(table) = buffer.tag_table().filter(|t| t.lookup(TAG).is_none()) {
             table.add(&gtk::TextTag::builder().name(TAG).scale(1.0).build());
         }
-        let mut end = start.clone();
+        let mut end = start;
         end.forward_line();
         buffer.apply_tag_by_name(TAG, &start, &end);
         buffer.remove_tag_by_name(TAG, &start, &end);

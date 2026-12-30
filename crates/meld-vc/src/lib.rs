@@ -251,7 +251,7 @@ pub type Result<T> = std::result::Result<T, VcError>;
 pub type Runner<'a> = dyn Fn(&[OsString], &[PathBuf], bool, &Path) + 'a;
 
 /// Data that all back ends have
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Core {
     root: PathBuf,
     location: PathBuf,
@@ -391,8 +391,10 @@ fn lines(output: &[u8]) -> impl Iterator<Item = &[u8]> {
 ///
 /// The methods are those of the Python class `Vc`; the default implementations are those of its
 /// base class.
-pub trait Vc: Send {
+pub trait Vc: Send + Sync {
     fn plugin(&self) -> Plugin;
+    /// A copy, which can be refreshed in another thread while this one is in use
+    fn boxed_clone(&self) -> Box<dyn Vc>;
     #[doc(hidden)]
     fn core(&self) -> &Core;
     #[doc(hidden)]
@@ -720,7 +722,10 @@ impl Plugin {
             Plugin::Mercurial => succeeds(argv!["hg", "root"]),
             Plugin::Bazaar => succeeds(argv!["bzr", "root"]),
             Plugin::Subversion => succeeds(argv!["svn", "info"]) && svn::is_supported(path),
-            Plugin::Darcs => succeeds(argv!["darcs", "show", "repo", "--no-files"]),
+            // Python bug: newer versions, such as 2.18, do not have the option "--no-files".
+            Plugin::Darcs => ["--no-enum-patches", "--no-files"]
+                .into_iter()
+                .any(|option| succeeds(argv!["darcs", "show", "repo", option])),
             // Python bug: CVS 1.11 has no "ls", so every repository is declared invalid there.
             Plugin::Cvs => {
                 succeeds(argv![cvs::command(), "ls"])

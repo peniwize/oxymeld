@@ -14,6 +14,7 @@ use crate::{
     State, Vc, VcError,
 };
 
+#[derive(Clone)]
 pub struct Git(Core);
 
 /// One line of the raw output of `git diff-index` or `git diff-files`
@@ -293,6 +294,9 @@ impl Git {
 impl Vc for Git {
     fn plugin(&self) -> Plugin {
         Plugin::Git
+    }
+    fn boxed_clone(&self) -> Box<dyn Vc> {
+        Box::new(self.clone())
     }
     fn core(&self) -> &Core {
         &self.0

@@ -23,12 +23,13 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] tools/headless.sh: isolated display, input, D-Bus, home directory and settings for all GUI tests
 - [x] conf, settings, style (tests/settings.rs: all schemes, light and dark, equal)
 - [x] sourceview (tests/sourceview.rs: 7 states, pixels equal), NotebookLabel
-- [~] buffer: written; file monitoring, labels and undo actions have no test yet
+- [x] buffer: undo is compared by tests/filediff.rs, labels by tools/command_line.py, file monitoring by the scenarios
+      file-changed, file-changed-edited, file-replaced, file-saved, file-deleted
 - [x] MeldDoc interface, notebook, accelerators, saved window state (tests/tabs.rs)
 - [x] Recent comparisons and their selector (tests/recent.rs: shared with the original, both ways)
 - [x] tools/compare.py: same input to both programs in sandboxes, pictures compared pixel by pixel
 - [x] Main window, new comparison tab, menus (compared: start, two tabs, menu)
-- [~] Application and command line (compared: parsing; to do: errors, second instance, exit status)
+- [x] Application and command line (tools/command_line.py: parsing, errors, second instance, exit status, signals)
 - [x] Preferences, image comparison, external programs (tests/preferences.rs, external.rs, images.rs)
 
 ## Phase 4: file comparison
@@ -37,14 +38,17 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] filediff: tests/filediff.rs does the same random operations in both versions (texts, changes,
       highlighting, actions, messages; also that a closed comparison is freed)
 - [x] Patch dialog (pictures, copied and saved patch equal)
-- [ ] Not compared: drag and drop of files
-- [x] tools/scenarios.py: 21 scenarios, 45 pictures equal
+- [x] Drag and drop of files: seven `drop-` scenarios
+- [x] tools/scenarios.py: all scenarios equal, including version control
 
 ## Phase 4b: git
 - [x] `git difftool` and `git mergetool`: tools/git_tools.py, 15 scenarios (a usual configuration, git's built-in
       support, automatic merge, folders, several files, unsaved changes) equal in pictures, output, exit status, files
+- [x] Wayland, also with scale 2: tools/wayland.py, 11 scenarios, 19 pictures equal
 
 ## Phase 5: other views
 - [x] tree, cell renderers, folder comparison (tests/dirdiff.rs, tests/folders.rs, 40 picture scenarios)
-- [~] version control view, commit/push dialogs (agent)
-- [ ] Packaging: merge the translations into the style schemes, desktop, metainfo and MIME files
+- [x] version control view, commit and push dialogs, message history (tests/vcview.rs: random repositories of git, hg,
+      bzr, svn, cvs, darcs)
+- [x] Packaging: tools/install.sh installs the same files, byte for byte, as `meson install` of the original (except for the
+      program and its resource file)

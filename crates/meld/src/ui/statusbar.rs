@@ -184,6 +184,10 @@ mod imp {
             content.pack_end(&self.encoding_selector(), false, true, 0);
             content.pack_end(&display_menu(), false, true, 0);
             content.show_all();
+            // Of a comparison that was loaded in a hidden tab; the original shows nothing.
+            if let Some((line, column)) = self.cursor_position.get() {
+                self.obj().set_cursor_position(line, column);
+            }
         }
     }
 

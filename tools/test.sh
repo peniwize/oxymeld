@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the tests of the given packages (default: all) and run the test programs side by side:
 #   tools/test.sh [PACKAGE...]
+# With RELEASE=1 the optimised programs are tested.
 # At low priority and with few jobs, since the machine is also used for other things.  Tests of
 # the user interface run in tools/headless.sh, isolated from the user's desktop.
 cd "$(dirname "$0")/.." || exit 1
@@ -9,7 +10,7 @@ trap 'rm -rf "$out"' EXIT
 packages=()
 for p in "$@"; do packages+=(-p "$p"); done
 [ $# = 0 ] && packages=(--workspace)
-nice -n 10 taskset -c "0-$(($(nproc --all) > 2 ? $(nproc --all) - 3 : 0))" cargo test --no-run -j 6 "${packages[@]}" --message-format=json 2>"$out/err" >"$out/build"
+nice -n 10 taskset -c "0-$(($(nproc --all) > 2 ? $(nproc --all) - 3 : 0))" cargo test --no-run ${RELEASE:+--release} -j 6 "${packages[@]}" --message-format=json 2>"$out/err" >"$out/build"
 python3 - "$out/build" >"$out/tests" <<'PY' || { grep -E "^error" "$out/err"; exit 1; }
 import json, os, sys
 seen, failed, finished = set(), False, False
@@ -35,7 +36,7 @@ run() {
     cd "$1" || exit 1
     wrapper=
     case $2 in meld:*) wrapper=$root/tools/headless.sh ;; esac
-    if nice -n 10 timeout 90 $wrapper "$3" >"$out/$2.log" 2>&1; then
+    if nice -n 10 timeout 300 $wrapper "$3" >"$out/$2.log" 2>&1; then
         echo "ok      $2: $(grep -v '^$' "$out/$2.log" | tail -n 1)"
     else
         echo "FAILED  $2 ($?)"

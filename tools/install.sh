@@ -4,6 +4,7 @@
 # Installs what the build system of the original (meson.build) installs, except for the Python
 # modules and the file with the resources, which are both in the program.  With --destdir, for
 # packages, everything is put below DIR, and the caches of the system are not updated.
+# As root, a program that has been built before is installed, so that nothing is built as root.
 set -euo pipefail
 prefix=/usr/local destdir=
 while [ $# -gt 0 ]; do
@@ -17,7 +18,11 @@ case $prefix in /*) ;; *) echo "$0: the prefix must be an absolute path" >&2; ex
 
 cd "$(dirname "$0")/.."
 target=$(realpath -m -- "${CARGO_TARGET_DIR:-target}")
-cargo build --release -p meld --target-dir "$target"
+if [ "$(id -u)" = 0 ] && [ -x "$target/release/meld" ]; then
+    echo "Installing the program built at $(stat -c %y "$target/release/meld")"
+else
+    cargo build --release -p meld --target-dir "$target"
+fi
 cd crates/meld/data
 id=org.gnome.Meld
 share=$destdir$prefix/share

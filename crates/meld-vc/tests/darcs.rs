@@ -53,7 +53,6 @@ fn upstream_scenario() {
         op!("repo_file", repo.path("outside")),
         op!("conflict", root.join("conflict.txt"), "1"),
         op!("to_commit", &root),
-        op!("valid", &root),
         op!("valid", &repo.base),
         op!("get_vcs", root.join("new-dir")),
         op!("refresh", root.join("modified.txt")),
@@ -82,6 +81,9 @@ fn python_bugs() {
     // Python never accepts an installed darcs.
     let expected = ["-installed False", "+installed True"];
     assert_fixed(&repo, "darcs", &root, &[op!("installed")], &expected);
+    // Newer versions do not have the option with which Python tests the repository.
+    assert!(Plugin::Darcs.valid_repo(&root));
+    assert!(!Plugin::Darcs.valid_repo(&repo.base));
     // Files that do not exist any more are not shown.
     repo.sh("t2", "rm normal.txt");
     assert_fixed(

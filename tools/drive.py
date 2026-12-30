@@ -4,7 +4,7 @@ usage: headless.sh python3 drive.py OUTPUT_DIR STEPS_JSON PROGRAM [ARGUMENT...]
 
 Steps: ["wait", ms], ["key", "ctrl+n"], ["type", "text"], ["click", x, y, button], ["move", x, y],
 ["drag", x1, y1, x2, y2], ["hold", "Shift_L"], ["release", "Shift_L"], ["shot", "name"], ["sh", "command"], ["run", [program arguments of a second command]],
-["start", [the same, but do not wait]].
+["start", [the same, but do not wait]], ["drop", x, y, "file", ...].
 
 OVERLAY=1 shows overlay scrollbars, which is GTK's default.
 MELD_SETTINGS can have settings in the format of a keyfile, e.g. "wrap-mode='word'".
@@ -109,6 +109,21 @@ for step in steps:
         print("run", r.returncode, r.stdout, r.stderr)
     elif kind == "start":
         started.append(subprocess.Popen([program[0], *args[0]], stdout=log, stderr=log))
+    elif kind == "drop":
+        source = subprocess.Popen(["python3", os.path.join(os.path.dirname(__file__), "dragsource.py"), *args[2:]])
+        time.sleep(1)
+        xdotool("mousemove", 1150, 850, "mousedown", 1)
+        for i in range(1, 11):
+            xdotool("mousemove", 1150 + (args[0] - 1150) * i // 10, 850 + (args[1] - 850) * i // 10)
+            time.sleep(0.05)
+        xdotool("mouseup", 1)
+        try:
+            if source.wait(5):
+                sys.exit("dropping files has not worked")
+        except subprocess.TimeoutExpired:
+            print("the drag has not ended")  # Usual if a question is shown
+            source.kill()
+        xdotool("mousemove", 1270, 1000)
     elif kind == "shot":
         grab().savev(f"{out}/{args[0]}.png", "png", [], [])
     if kind not in ("wait", "shot"):
