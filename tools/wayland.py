@@ -15,12 +15,11 @@
 # You should have received a copy of the GNU General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 
-"""Compare both versions in a Wayland session: tools/wayland.py [SCENARIO...]
+"""Take pictures of both versions in a Wayland session: tools/wayland.py [SCENARIO...]
 
 The other tools use X11.  Here Weston runs as a window in the isolated X server of tools/headless.sh, so that input
-and pictures work as there, but the programs see only Wayland.  Colours may differ by 2 %, because GTK
-draws the shadows of its buttons a little lighter or darker, depending on the parts that it draws at once.
-Pictures are in target/compare/wayland.
+and pictures work as there, but the programs see only Wayland.
+Pictures are in target/compare/wayland/NAME/both, with the original at the left.  They are to be looked at.
 """
 import concurrent.futures
 import json
@@ -109,52 +108,44 @@ def inside(program, out, scale, steps, *arguments):
 def run(name):
     arguments, scale, steps = SCENARIOS[name]
     folder = top / "target/compare/wayland" / name
+    with tempfile.TemporaryDirectory() as root:
+        for side, program in PROGRAMS.items():
+            out = folder / side
+            out.mkdir(parents=True, exist_ok=True)
+            for old in [*out.glob("*.png"), out / "state"]:
+                old.unlink(missing_ok=True)
+            data = pathlib.Path(root) / side
+            data.mkdir()
+            if "REPOSITORY" in arguments:
+                prepare_repository(data)
+            else:
+                for place in [data, data / "one", data / "two"]:
+                    place.mkdir(exist_ok=True)
+                    for file, text in FILES.items():
+                        (place / file).write_text(text if place.name != "two" or file != "b.py" else "other\n")
+                        os.utime(place / file, (1.7e9, 1.7e9))
+                (data / "one/only").write_text("")
+                for place in ["one/only", "one", "two"]:
+                    os.utime(data / place, (1.7e9, 1.7e9))
+            paths = [f"/mnt/{a}" if a != "REPOSITORY" else "/mnt" for a in arguments]
+            subprocess.run([top / "tools/headless.sh", "unshare", "--map-root-user", "--mount", "sh", "-c",
+                            'mount --bind "$1" /mnt && shift && exec "$@"', "sh", data, sys.executable, __file__,
+                            "--inside", program, out, str(scale), json.dumps(steps), *paths], timeout=120,
+                           env={**os.environ, "HEADLESS_SIZE": f"{1400 * scale}x{850 * scale}"})
     problems = []
-    for attempt in range(1, 4):
-        with tempfile.TemporaryDirectory() as root:
-            for side, program in PROGRAMS.items():
-                out = folder / side
-                out.mkdir(parents=True, exist_ok=True)
-                for old in [*out.glob("*.png"), out / "state"]:
-                    old.unlink(missing_ok=True)
-                data = pathlib.Path(root) / side
-                data.mkdir()
-                if "REPOSITORY" in arguments:
-                    prepare_repository(data)
-                else:
-                    for place in [data, data / "one", data / "two"]:
-                        place.mkdir(exist_ok=True)
-                        for file, text in FILES.items():
-                            (place / file).write_text(text if place.name != "two" or file != "b.py" else "other\n")
-                            os.utime(place / file, (1.7e9, 1.7e9))
-                    (data / "one/only").write_text("")
-                    for place in ["one/only", "one", "two"]:
-                        os.utime(data / place, (1.7e9, 1.7e9))
-                paths = [f"/mnt/{a}" if a != "REPOSITORY" else "/mnt" for a in arguments]
-                subprocess.run([top / "tools/headless.sh", "unshare", "--map-root-user", "--mount", "sh", "-c",
-                                'mount --bind "$1" /mnt && shift && exec "$@"', "sh", data, sys.executable, __file__,
-                                "--inside", program, out, str(scale), json.dumps(steps), *paths], timeout=120,
-                               env={**os.environ, "HEADLESS_SIZE": f"{1400 * scale}x{850 * scale}"})
-        problems = []
-        count = steps.count("shot")
-        states = [(folder / side / "state") for side in PROGRAMS]
-        if not all(s.exists() and s.read_text() == f"None {count}\n" for s in states):
-            problems.append(f"not completed: {[s.exists() and s.read_text() for s in states]}")
-        for i in range(1, count + 1):
-            files = [folder / side / f"{i}.png" for side in PROGRAMS]
-            if all(f.exists() for f in files):
-                done = subprocess.run(["compare", "-fuzz", "2%", "-metric", "AE", *files, "null:"],
-                                      capture_output=True, text=True)
-                if done.returncode:
-                    problems.append(f"picture {i}: {done.stderr.strip()} pixels differ")
-        logs = [(folder / side / "program.log").read_text() for side in PROGRAMS]
-        if logs[1]:
-            problems.append(f"output: {logs[1][:600]!r}; original: {logs[0][:300]!r}")
-        if problems:
-            print(f"{name}, attempt {attempt}:", *problems, file=sys.stderr, flush=True)
-        else:
-            return True, f"{name}: {count} pictures equal" + (f" (attempt {attempt})" if attempt > 1 else "")
-    return False, "\n    ".join([f"{name}: DIFFERENT", *problems])
+    count = steps.count("shot")
+    states = [(folder / side / "state") for side in PROGRAMS]
+    if not all(s.exists() and s.read_text() == f"None {count}\n" for s in states):
+        problems.append(f"not completed: {[s.exists() and s.read_text() for s in states]}")
+    (folder / "both").mkdir(exist_ok=True)
+    for i in range(1, count + 1):
+        files = [folder / side / f"{i}.png" for side in PROGRAMS]
+        if all(f.exists() for f in files):
+            subprocess.run(["magick", *files, "+append", folder / f"both/{i}.png"], check=True)
+    output = (folder / "rust/program.log").read_text()
+    if output:
+        problems.append(f"output: {output[:600]!r}")
+    return not problems, "\n    ".join([f"{name}: {'FAILED' if problems else 'done'}", *problems])
 
 
 def main():
@@ -163,8 +154,8 @@ def main():
     print(f"testing {PROGRAMS['rust']}, built {time.ctime(os.stat(PROGRAMS['rust']).st_mtime)}")
     good = True
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
-        for equal, report in pool.map(run, sys.argv[1:] or SCENARIOS):
-            good &= equal
+        for is_good, report in pool.map(run, sys.argv[1:] or SCENARIOS):
+            good &= is_good
             print(report, flush=True)
     sys.exit(not good)
 

@@ -31,7 +31,8 @@ import time
 top = pathlib.Path(__file__).resolve().parents[1]
 programs = {"python": "/usr/bin/meld",
             "rust": os.environ.get("OXYMELD", str(top / "target/release/oxymeld"))}
-CHANGE_COLOURS = [(0xBD, 0xDD, 0xFF), (0xD0, 0xFF, 0xA3)]
+# Also those of the lines around the changes, as nothing else is seen of small ones
+CHANGE_COLOURS = [(0xBD, 0xDD, 0xFF), (0xD0, 0xFF, 0xA3), (0x65, 0xB2, 0xFF), (0xA5, 0xFF, 0x4C)]
 TICK = os.sysconf("SC_CLK_TCK")
 
 
@@ -82,7 +83,7 @@ def inside(arguments):
             if ticks - cpu.get(pid, (0, 0))[0] > 3:
                 cpu[pid] = (ticks, time.monotonic())
                 last = time.monotonic()
-    name = "rust  " if "rust" in arguments[0] or "scratchpad" in arguments[0] else "python"
+    name = "python" if arguments[0] == programs["python"] else "rust  "
     if time.monotonic() - start >= LIMIT:
         print(f"{name} stopped at the limit of {LIMIT:.0f} s: what follows is more in fact")
     changes = f"shown after {shown:5.1f} s" if shown else "never shown"
