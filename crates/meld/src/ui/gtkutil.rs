@@ -101,11 +101,23 @@ glib::wrapper! {
     }
 }
 
-/// Whether GtkTextView has measured all lines.  It does that when idle, from the first to the last
-/// one and where the user looks; until then lines have no height.
+/// Whether GtkTextView has measured all lines.
+///
+/// It does that when idle, from the first to the last one, and at once where the user looks.  Until
+/// then lines have no height.  There is no function to ask for this, so a few unmeasured lines among
+/// very many may be missed.
 pub fn is_text_measured(view: &impl IsA<gtk::TextView>) -> bool {
+    const SAMPLES: i64 = 64;
     let view = view.upcast_ref::<gtk::TextView>();
-    view.buffer().is_none_or(|b| view.line_yrange(&b.end_iter()).1 > 0)
+    let Some(buffer) = view.buffer() else { return true };
+    let (end, height) = view.line_yrange(&buffer.end_iter());
+    let last = i64::from(buffer.line_count()) - 1;
+    let line_height = |line: i64| i64::from(view.line_yrange(&buffer.iter_at_line(line as i32)).1);
+    height > 0
+        // No line is lower than an empty one, and hardly any is lower than the last one.
+        && i64::from(end) >= last * i64::from(height).min(line_height(0))
+        // Wrapped lines could make up for unmeasured ones.
+        && (1..SAMPLES).all(|i| line_height(last * i / SAMPLES) > 0)
 }
 
 /// An action that shows and switches a boolean property, like `GPropertyAction`, which however

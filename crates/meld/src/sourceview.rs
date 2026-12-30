@@ -87,16 +87,20 @@ pub struct Animation {
 
 /// Whether it is too early to draw a long text; it is then drawn a moment later.
 ///
-/// Lines have no height until GtkTextView has measured them.  If it has not come beyond the visible
-/// part yet, *all* other lines seem to be at the lower edge, and drawing them takes seconds.
+/// Lines have no height until GtkTextView has measured them.  Where it has not done that yet, very
+/// many lines are at the same place, and drawing them takes seconds.
 fn draw_later(view: &impl IsA<gtk::TextView>) -> bool {
+    const MAX_LINES: i32 = 5000;
     let view: &gtk::TextView = view.upcast_ref();
-    let Some(buffer) = view.buffer().filter(|b| b.line_count() > 1000) else { return false };
-    let end = view.line_yrange(&buffer.end_iter()).0;
-    let visible = view.visible_rect();
+    if view.buffer().is_none_or(|b| b.line_count() <= MAX_LINES) {
+        return false;
+    }
     // GTK also draws a part that is not visible.
+    let visible = view.visible_rect();
     let margin = visible.height() / 2 + 100;
-    if is_text_measured(view) || end > visible.y() + visible.height() + margin {
+    let first = view.line_at_y(visible.y() - margin).0.line();
+    let last = view.line_at_y(visible.y() + visible.height() + margin).0.line();
+    if last - first <= MAX_LINES {
         return false;
     }
     let weak = view.downgrade();
