@@ -30,6 +30,9 @@ def processes(pid):
     return found
 
 
+LIMIT = float(os.environ.get("LIMIT", 170))
+
+
 def shows_changes(root):
     """Whether the overview at the right shows a change (its colour in the default style scheme)"""
     pixels = Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height()).get_pixels()
@@ -47,7 +50,7 @@ def inside(arguments):
     start = time.monotonic()
     program = subprocess.Popen(arguments, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     peak, cpu, last, longest = {}, {}, start, 0
-    while time.monotonic() - last < 2.5 and time.monotonic() - start < float(os.environ.get("LIMIT", 170)):
+    while time.monotonic() - last < 2.5 and time.monotonic() - start < LIMIT:
         time.sleep(0.05)
         if shown is None and shows_changes(root):
             shown = time.monotonic() - start
@@ -64,7 +67,10 @@ def inside(arguments):
                 cpu[pid] = (ticks, time.monotonic())
                 last = time.monotonic()
     name = "rust  " if "rust" in arguments[0] or "scratchpad" in arguments[0] else "python"
-    print(f"{name} changes shown after {shown or -1:5.1f} s, idle after {last - start:6.1f} s, CPU {sum(c for c, _ in cpu.values()) / TICK:6.1f} s, "
+    if time.monotonic() - start >= LIMIT:
+        print(f"{name} stopped at the limit of {LIMIT:.0f} s: what follows is more in fact")
+    changes = f"shown after {shown:5.1f} s" if shown else "never shown"
+    print(f"{name} changes {changes}, idle after {last - start:6.1f} s, CPU {sum(c for c, _ in cpu.values()) / TICK:6.1f} s, "
           f"peak {sum(peak.values()):6.0f} MB")
     program.kill()
 

@@ -76,9 +76,9 @@
   |---|---|---|
   | 100k lines, 100 changes | 23.3 s / 22.4 s / 268 MB | 0.8 s / 12.3 s / 140 MB |
   | 100k lines, 10k changes | 24.3 s / 25.2 s / 287 MB | 0.8 s / 11.5 s / 151 MB |
-  | 1M lines, 500 changes | not within 50 s, more than 584 MB | 3.3 s / more than 96 s / 599 MB |
+  | 1M lines, 500 changes | not within 170 s / more than 168 s / more than 835 MB | 2.7 s / 87 s / 624 MB |
 
-  | 3M lines (130 MB each), 3k changes | not measured | 9.6 s / 159 s / 1309 MB (other tests ran meanwhile) |
+  | 3M lines (130 MB each), 3k changes | not measured | 9.6 s / more than 159 s / more than 1309 MB (other tests ran meanwhile) |
 
   The rest of the CPU time is GTK measuring lines; the window can be used meanwhile.
 
