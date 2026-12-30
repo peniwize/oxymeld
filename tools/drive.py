@@ -1,0 +1,112 @@
+"""Run one version of Meld in a sandbox and take screenshots; used by compare.py.
+
+usage: headless.sh python3 drive.py OUTPUT_DIR STEPS_JSON PROGRAM [ARGUMENT...]
+
+Steps: ["wait", ms], ["key", "ctrl+n"], ["type", "text"], ["click", x, y, button], ["move", x, y],
+["drag", x1, y1, x2, y2], ["shot", "name"], ["run", [program arguments of a second command]],
+["start", [the same, but do not wait]].
+
+MELD_SETTINGS can have settings in the format of a keyfile, e.g. "wrap-mode='word'".
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+if not os.environ.get("MELD_HEADLESS"):
+    sys.exit("only to be run by headless.sh")
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk  # noqa: E402
+
+out, steps, program = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3:]
+os.makedirs(out, exist_ok=True)
+config = os.path.join(os.environ["HOME"], ".config/gtk-3.0")
+os.makedirs(config)
+with open(os.path.join(config, "settings.ini"), "w") as f:
+    f.write("[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
+if os.environ.get("MELD_SETTINGS"):
+    path = os.path.join(os.environ["HOME"], ".config/glib-2.0/settings")
+    os.makedirs(path)
+    with open(os.path.join(path, "keyfile"), "w") as f:
+        f.write("[org/gnome/meld]\n" + os.environ["MELD_SETTINGS"] + "\n")
+    os.environ["GSETTINGS_BACKEND"] = "keyfile"
+devnull = subprocess.DEVNULL
+wm = subprocess.Popen(["openbox", "--sm-disable"], stdout=devnull, stderr=devnull)
+root = Gdk.get_default_root_window()
+
+
+def grab():
+    return Gdk.pixbuf_get_from_window(root, 0, 0, root.get_width(), root.get_height())
+
+
+def settled(timeout=6.0):
+    """Wait until the picture has not changed for a while."""
+    last, since, end = None, time.monotonic(), time.monotonic() + timeout
+    while time.monotonic() < end:
+        pixels = grab().get_pixels()
+        now = time.monotonic()
+        if pixels != last:
+            last, since = pixels, now
+        elif now - since > 0.35:
+            return
+        time.sleep(0.05)
+    print("note: the picture keeps changing")
+
+
+def xdotool(*args):
+    subprocess.run(["xdotool", *map(str, args)], check=True)
+
+
+log = open(os.path.join(out, "log.txt"), "w")
+proc = subprocess.Popen(program, stdout=log, stderr=log)
+found = subprocess.run(
+    ["timeout", "15", "xdotool", "search", "--sync", "--onlyvisible", "--class", "meld"],
+    capture_output=True, text=True).stdout.split()
+print("window", bool(found))
+if found:
+    xdotool("windowsize", "--sync", found[-1], 1000, 700, "windowmove", found[-1], 40, 40)
+    print(subprocess.run(["xprop", "-id", found[-1], "WM_CLASS", "WM_NAME"],
+                         capture_output=True, text=True).stdout)
+xdotool("mousemove", 1270, 1000)
+settled()
+started = []
+for step in steps:
+    kind, *args = step
+    if kind == "wait":
+        time.sleep(args[0] / 1000)
+    elif kind == "key":
+        xdotool("key", "--clearmodifiers", *args)
+    elif kind == "type":
+        xdotool("type", "--delay", 15, args[0])
+    elif kind == "move":
+        xdotool("mousemove", *args)
+    elif kind == "click":
+        xdotool("mousemove", args[0], args[1], "click", args[2] if len(args) > 2 else 1)
+    elif kind == "drag":
+        xdotool("mousemove", args[0], args[1], "mousedown", 1)
+        for i in range(1, 11):
+            xdotool("mousemove", *(a + (b - a) * i // 10 for a, b in zip(args[:2], args[2:])))
+            time.sleep(0.05)
+        xdotool("mouseup", 1)
+    elif kind == "run":
+        r = subprocess.run([program[0], *args[0]], capture_output=True, text=True, timeout=20)
+        print("run", r.returncode, r.stdout, r.stderr)
+    elif kind == "start":
+        started.append(subprocess.Popen([program[0], *args[0]], stdout=log, stderr=log))
+    elif kind == "shot":
+        grab().savev(f"{out}/{args[0]}.png", "png", [], [])
+    if kind not in ("wait", "shot"):
+        settled()
+print("started", [p.poll() for p in started])
+status = proc.poll()
+print("exit", status)
+if status is None:
+    proc.terminate()
+    proc.wait(10)
+for p in started:
+    p.kill()
+wm.terminate()

@@ -1,0 +1,52 @@
+# meld-rust: root plan
+
+This is the overarching plan.  Read this first when resuming.  Detailed task state is in
+[TASKS.md](TASKS.md); facts found by research (with their evidence) are in [FACTS.md](FACTS.md).
+
+## Goals
+
+* All features of Meld 3.24.1, working in the same way except for corrected mistakes, with a user interface that looks
+  and works as similarly as possible.
+* Faster and more stable, able to handle extremely large files, and with less memory where possible.
+* A drop-in replacement, above all for `git difftool` and `git mergetool`.
+* Behaviour is checked against the original with tests, never assumed.
+* Progress is documented here and in the task list, so that work can be resumed at any time.
+
+## Reference
+
+* Meld 3.24.1, upstream commit `ccd728f4f3fdcd8917d5f72efc6ceb5a02ae7734`
+  (`git clone --branch 3.24.1 https://gitlab.gnome.org/GNOME/meld.git`).
+* The Fedora package `meld-3.24.1-1.fc45` has byte-identical `.py` files, so `/usr/bin/meld` is the
+  behavioural oracle.
+* Upstream's own suite: 176 tests, all passing here (baseline).
+
+## Architecture decisions
+
+| Decision | Reason |
+| --- | --- |
+| GTK 3 + GtkSourceView 4 (`gtk` 0.18, `sourceview4` 0.5) | The same C widgets as the Python version, so look and behaviour are the same rather than imitated.  A build-and-run spike passed on rustc 1.100. |
+| Reuse upstream `.ui`, CSS, icons, styles, gschema, translations | These define the UI; reusing them avoids divergence. |
+| `crates/meld-core`: no GTK | Diff engine, filters, VC, undo etc. are testable in seconds and against the Python code. |
+| `crates/meld`: the GTK application | Thin port of the widget classes. |
+| Differential tests against the Python modules | Equality with the oracle is checked, not assumed. |
+
+## Phases
+
+1. Setup, reference, plan.
+2. `meld-core`: matchers, merge, filters, misc, undo, VC back ends, with differential tests.
+3. Application shell: CLI, window, tabs, settings, preferences.
+4. File comparison (2/3 pane), gutters, link map, chunk map, find bar, patches, save paths.
+5. Folder comparison, version control view, image comparison, new-comparison tab.
+6. `git difftool` / `git mergetool` end-to-end tests on both implementations.
+7. Large files and memory: measure against Python, then optimise.
+8. Packaging (binary, desktop file, schema, icons, locale, man page), final parity audit.
+
+## Running tests beside other work
+
+* Start every GUI program, of either version, through `tools/headless.sh`, which isolates it from the desktop.
+* Send input with xdotool or AT-SPI inside that sandbox only.  Never use ydotool: it acts on the whole system.
+* Keep the machine usable: low priority (`nice`), and builds that leave some threads free.
+
+## Version control
+
+Commit each finished and tested step, on `main`.
