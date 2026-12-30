@@ -3,9 +3,10 @@
 usage: headless.sh python3 drive.py OUTPUT_DIR STEPS_JSON PROGRAM [ARGUMENT...]
 
 Steps: ["wait", ms], ["key", "ctrl+n"], ["type", "text"], ["click", x, y, button], ["move", x, y],
-["drag", x1, y1, x2, y2], ["shot", "name"], ["run", [program arguments of a second command]],
+["drag", x1, y1, x2, y2], ["hold", "Shift_L"], ["release", "Shift_L"], ["shot", "name"], ["sh", "command"], ["run", [program arguments of a second command]],
 ["start", [the same, but do not wait]].
 
+OVERLAY=1 shows overlay scrollbars, which is GTK's default.
 MELD_SETTINGS can have settings in the format of a keyfile, e.g. "wrap-mode='word'".
 """
 import json
@@ -28,6 +29,9 @@ config = os.path.join(os.environ["HOME"], ".config/gtk-3.0")
 os.makedirs(config)
 with open(os.path.join(config, "settings.ini"), "w") as f:
     f.write("[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
+    if not os.environ.get("OVERLAY"):
+        # Overlay scrollbars fade at a time that differs with each run.
+        f.write("gtk-overlay-scrolling=0\n")
 if os.environ.get("MELD_SETTINGS"):
     path = os.path.join(os.environ["HOME"], ".config/glib-2.0/settings")
     os.makedirs(path)
@@ -68,11 +72,15 @@ found = subprocess.run(
     capture_output=True, text=True).stdout.split()
 print("window", bool(found))
 if found:
-    xdotool("windowsize", "--sync", found[-1], 1000, 700, "windowmove", found[-1], 40, 40)
+    resize = ["windowsize", "--sync", found[-1], 1000, 700, "windowmove", found[-1], 40, 40]
+    xdotool(*resize)
     print(subprocess.run(["xprop", "-id", found[-1], "WM_CLASS", "WM_NAME"],
                          capture_output=True, text=True).stdout)
 xdotool("mousemove", 1270, 1000)
 settled()
+if found:
+    xdotool(*resize)  # Once more, in case the program has just set its own size
+    settled()
 started = []
 for step in steps:
     kind, *args = step
@@ -92,6 +100,10 @@ for step in steps:
             xdotool("mousemove", *(a + (b - a) * i // 10 for a, b in zip(args[:2], args[2:])))
             time.sleep(0.05)
         xdotool("mouseup", 1)
+    elif kind in ("hold", "release"):
+        xdotool("keydown" if kind == "hold" else "keyup", args[0])
+    elif kind == "sh":
+        subprocess.run(args[0], shell=True, check=True)
     elif kind == "run":
         r = subprocess.run([program[0], *args[0]], capture_output=True, text=True, timeout=20)
         print("run", r.returncode, r.stdout, r.stderr)

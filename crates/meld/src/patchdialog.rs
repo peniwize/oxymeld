@@ -146,9 +146,13 @@ fn remove_common_folder(names: &mut [String]) {
 }
 
 fn save_patch(buffer: &sourceview4::Buffer, file: &gio::File) {
-    let saver = sourceview4::FileSaver::with_target(buffer, &sourceview4::File::new(), file);
+    let source = sourceview4::File::new();
+    let saver = sourceview4::FileSaver::with_target(buffer, &source, file);
     let name = gio::prelude::FileExt::parse_name(file);
+    let used = (buffer.clone(), source);
     fileio::save(&saver, move |_, result| {
+        // The saver does nothing if one of these is gone, but does not keep them itself.
+        drop(used);
         if let Err(error) = result {
             let message = markup_escape_text(error.message());
             error_dialog(

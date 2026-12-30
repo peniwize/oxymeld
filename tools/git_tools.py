@@ -264,8 +264,9 @@ def main():
 
     gi.require_version("GdkPixbuf", "2.0")
     names = sys.argv[1:] or list(SCENARIOS)
+    print(f"testing {programs['rust']}, built {time.ctime(os.stat(programs['rust']).st_mtime)}")
     good = True
-    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
         for same, report in pool.map(compare, names):
             good &= same
             print(report, flush=True)

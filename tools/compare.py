@@ -3,7 +3,8 @@
 
 usage: compare.py NAME STEPS_JSON [MELD_ARGUMENT...]     (see drive.py for the steps)
 
-"{side}" in an argument or a step becomes "python" or "rust".  The pictures are in target/compare/NAME/{python,rust}, with the differences in diff/.
+With COMPARE_FOLDER=PATH, that folder is /mnt for the program, so that both see the same names.
+"{side}" in PATH, an argument or a step becomes "python" or "rust".  The pictures are in target/compare/NAME/{python,rust}, with the differences in diff/.
 """
 import json
 import os
@@ -20,9 +21,12 @@ top = pathlib.Path(__file__).resolve().parents[1]
 name, steps, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 out = top / "target/compare" / name
 programs = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/debug/meld"))}
+folder = os.environ.get("COMPARE_FOLDER")
+mount = ["unshare", "--map-root-user", "--mount", "sh", "-c", 'mount --bind "$0" /mnt && exec "$@"']
 running = {
     side: subprocess.Popen(
-        ["timeout", "70", top / "tools/headless.sh", "python3", top / "tools/drive.py",
+        ["timeout", "70", top / "tools/headless.sh",
+         *([*mount, folder.replace("{side}", side)] if folder else []), "python3", top / "tools/drive.py",
          out / side, steps.replace("{side}", side), program,
          *(a.replace("{side}", side) for a in args)],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
