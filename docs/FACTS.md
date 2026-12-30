@@ -16,7 +16,8 @@
 * GTK keeps references to the widgets that had the focus as long as the object of the window exists.  Tests that check
   whether a document is freed must drop the window as well.
 * The colour scheme "classic" of GtkSourceView 5 has pale line numbers, that of version 4 did not (`gutterrendererchunk.rs`).
-* With the Vulkan renderer and the driver of NVIDIA, GTK 4.24 sometimes hangs in Xvfb (in `gdk_vulkan_context_end_frame`).
+* With the Vulkan renderer and the driver of NVIDIA, GTK 4.24 sometimes hangs in Xvfb (in `gdk_vulkan_context_end_frame`), but
+  not in Wayland (62 starts in Weston).
   `tools/headless.sh` therefore draws in software.
 * `xvfb-run` sets only DISPLAY.  In a Wayland session GTK then still uses the user's desktop, so also set
   `GDK_BACKEND=x11` and unset `WAYLAND_DISPLAY`.  `xvfb-run -a` also races when several are started at once.

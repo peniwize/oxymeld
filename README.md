@@ -25,9 +25,9 @@ are corrected, and other differences, are listed in [docs/DIFFERENCES.md](docs/D
 Oxymeld and Meld can be installed at the same time.  At its first start, Oxymeld takes over the settings of Meld; after
 that, both have their own.
 
-* **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.0.0-1_amd64.deb`
-* **Fedora**: `sudo dnf install ./oxymeld-1.0.0-1.fc45.x86_64.rpm`
-* **Flatpak**: `flatpak install --user oxymeld-1.0.0.flatpak`
+* **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.1.0-1_amd64.deb`
+* **Fedora**: `sudo dnf install ./oxymeld-1.1.0-1.fc45.x86_64.rpm`
+* **Flatpak**: `flatpak install --user oxymeld-1.1.0.flatpak`
 * **From source**: see below
 
 ### The command `meld` (optional)

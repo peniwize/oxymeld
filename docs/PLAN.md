@@ -64,7 +64,8 @@ tested:
 
 * Since the port to GTK 4, pictures are compared by eye and not by the pixel.  Those of the version control view were made
   for git only, not the other systems.
-* The tests draw in software; one picture was compared with OpenGL.  Vulkan was not tested.
+* The tests draw in software; one picture was compared with OpenGL.  With Vulkan
+  and a card of NVIDIA, 62 starts in a Wayland session without a screen were correct.
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).

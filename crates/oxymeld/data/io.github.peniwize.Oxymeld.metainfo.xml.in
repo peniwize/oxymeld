@@ -45,6 +45,14 @@
   <translation type="gettext">oxymeld</translation>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release date="2026-12-30" version="1.1.0">
+      <description>
+        <p>
+          The user interface uses GTK 4 and follows the dark mode of the system. The
+          editors look and work as before.
+        </p>
+      </description>
+    </release>
     <release date="2026-12-29" version="1.0.0">
       <description>
         <p>

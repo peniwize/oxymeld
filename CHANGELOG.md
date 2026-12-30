@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 1.1.0 (2026-12-30)
+
+Settings, the command line and stored comparisons are the same as in 1.0.0.
 
 * All code that depends on the operating system is in one module, with versions for Unix and Windows, as a preparation for
   macOS and Windows.  Nothing changes for users.
