@@ -22,6 +22,7 @@
 use crate::filediff::FileDiff;
 use crate::melddoc::{MeldDoc, MeldDocExt};
 use crate::misc::{guard, spawn};
+use crate::platform;
 use crate::preferences;
 use crate::ui::gtkutil::show_uri;
 use crate::window::{is_directory, MeldWindow};
@@ -245,7 +246,7 @@ impl MeldApp {
     fn show_help(&self) {
         let uri =
             // The help program is outside of the sandbox of Flatpak and does not find ours.
-            if conf::is_uninstalled() || conf::is_flatpak() { "https://meld.app/help/" } else { "help:oxymeld" };
+            if conf::is_uninstalled() || conf::is_flatpak() || !platform::HAS_HELP { "https://meld.app/help/" } else { "help:oxymeld" };
         show_uri(uri);
     }
 

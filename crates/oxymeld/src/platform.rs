@@ -37,6 +37,9 @@ pub fn is_primary_key(key: gtk::gdk::Key) -> bool {
     }
 }
 
+/// Whether the desktop has a program that shows installed help.
+pub const HAS_HELP: bool = cfg!(not(any(windows, target_os = "macos")));
+
 /// Where Meld keeps what the user has entered before
 pub fn meld_history_file() -> PathBuf {
     if cfg!(windows) {
