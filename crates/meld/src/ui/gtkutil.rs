@@ -1,0 +1,102 @@
+//! GTK functions that the bindings lack.
+
+use glib::translate::*;
+use gtk::prelude::*;
+use gtk::{glib, pango};
+
+/// Deprecated in GTK, but it is what Meld uses.
+pub fn override_font(widget: &impl IsA<gtk::Widget>, font: &pango::FontDescription) {
+    unsafe {
+        gtk::ffi::gtk_widget_override_font(
+            widget.as_ref().to_glib_none().0,
+            font.to_glib_none().0,
+        );
+    }
+}
+
+/// Attach a menu to a widget, whose actions it then uses.
+pub fn attach_menu(menu: &gtk::Menu, widget: &impl IsA<gtk::Widget>) {
+    unsafe {
+        gtk::ffi::gtk_menu_attach_to_widget(
+            menu.to_glib_none().0,
+            widget.as_ref().to_glib_none().0,
+            None,
+        );
+    }
+}
+
+/// Let the desktop open a URI.
+pub fn show_uri(uri: &str) -> Result<(), glib::Error> {
+    unsafe {
+        let mut error = std::ptr::null_mut();
+        let screen = gtk::gdk::Screen::default();
+        let time = gtk::current_event_time();
+        gtk::ffi::gtk_show_uri(screen.to_glib_none().0, uri.to_glib_none().0, time, &mut error);
+        if error.is_null() { Ok(()) } else { Err(from_glib_full(error)) }
+    }
+}
+
+/// Let a clipboard manager keep the contents of the clipboard when the program ends.
+pub fn keep_clipboard(clipboard: &gtk::Clipboard) {
+    unsafe {
+        gtk::ffi::gtk_clipboard_set_can_store(clipboard.to_glib_none().0, std::ptr::null(), 0);
+    }
+}
+
+/// Draw with this colour from now on.
+pub fn set_source(context: &gtk::cairo::Context, colour: Option<&gtk::gdk::RGBA>) {
+    let c = colour.copied().unwrap_or(gtk::gdk::RGBA::BLACK);
+    context.set_source_rgba(c.red(), c.green(), c.blue(), c.alpha());
+}
+
+/// Deprecated in GTK, but it is what Meld uses.
+pub fn background_color(
+    context: &gtk::StyleContext,
+    state: gtk::StateFlags,
+) -> gtk::gdk::RGBA {
+    unsafe {
+        let mut colour = std::mem::zeroed::<gtk::gdk::ffi::GdkRGBA>();
+        gtk::ffi::gtk_style_context_get_background_color(
+            context.to_glib_none().0,
+            state.into_glib(),
+            &mut colour,
+        );
+        gtk::gdk::RGBA::new(colour.red, colour.green, colour.blue, colour.alpha)
+    }
+}
+
+/// The place in the text nearest to a point.  Unlike the function of the bindings, this one gives
+/// a result also where there is no text.
+pub fn iter_at_location(view: &impl IsA<gtk::TextView>, x: i32, y: i32) -> gtk::TextIter {
+    unsafe {
+        let mut iter = gtk::TextIter::uninitialized();
+        let view = view.as_ref().to_glib_none().0;
+        gtk::ffi::gtk_text_view_get_iter_at_location(view, iter.to_glib_none_mut().0, x, y);
+        iter
+    }
+}
+
+/// The style of a flat button, to draw one without having a widget.
+///
+/// Like `get_style(None, 'button.flat.image-button')`, which uses only the first class.
+pub fn button_style() -> gtk::StyleContext {
+    let path = gtk::WidgetPath::new();
+    path.append_type(glib::Type::UNIT);
+    path.iter_set_object_name(-1, Some("button"));
+    path.iter_add_class(-1, "flat");
+    let context = gtk::StyleContext::new();
+    context.set_path(&path);
+    context.set_state(path.iter_get_state(-1));
+    context
+}
+
+glib::wrapper! {
+    /// A deprecated container that the bindings leave out.
+    pub struct Alignment(Object<gtk::ffi::GtkAlignment, gtk::ffi::GtkAlignmentClass>)
+        @extends gtk::Bin, gtk::Container, gtk::Widget,
+        @implements gtk::Buildable;
+
+    match fn {
+        type_ => || gtk::ffi::gtk_alignment_get_type(),
+    }
+}
