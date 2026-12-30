@@ -147,10 +147,9 @@ impl Default for MeldBuffer {
 
 /// Places in a text
 pub trait BufferPlaces: IsA<gtk::TextBuffer> {
-    /// The start of a line, or of the last line if there is no such line.
+    /// The start of a line, or the end of the text if there is no such line.
     fn start_of_line(&self, line: i32) -> gtk::TextIter {
-        let line = line.clamp(0, self.line_count() - 1);
-        self.iter_at_line(line).unwrap_or_else(|| self.end_iter())
+        self.iter_at_line(line.max(0)).unwrap_or_else(|| self.end_iter())
     }
 }
 
@@ -165,18 +164,9 @@ impl MeldBuffer {
         self.imp().undo_sequence.replace(sequence);
     }
 
-    /// The start of a line, or the end of the buffer if there is no such line.
-    pub fn iter_at_line_or_eof(&self, line: i32) -> gtk::TextIter {
-        if line >= self.line_count() {
-            self.end_iter()
-        } else {
-            self.start_of_line(line)
-        }
-    }
-
     /// Insert text at the start of a line, or on a new line at the end of the buffer.
     pub fn insert_at_line(&self, line: i32, text: &str) -> gtk::TextIter {
-        let mut iter = self.iter_at_line_or_eof(line);
+        let mut iter = self.start_of_line(line);
         if line >= self.line_count() {
             self.insert(&mut iter, &format!("\n{text}"));
         } else {

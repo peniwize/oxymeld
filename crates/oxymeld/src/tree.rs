@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2002-2006 Stephen Kennedy <stevek@gnome.org>
-// SPDX-FileCopyrightText: 2011-2016 Kai Willadsen <kai.willadsen@gmail.com>
+// SPDX-FileCopyrightText: 2011-2015 Kai Willadsen <kai.willadsen@gmail.com>
 // SPDX-FileCopyrightText: 2026 The Oxymeld authors
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
 // This file is part of Oxymeld.  It was written in Rust in 2026, based on
-// `meld/tree.py` and `meld/treehelpers.py` of Meld 3.24.1.
+// `meld/tree.py` of Meld 3.24.1.
 //
 // This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
 // Public License as published by the Free Software Foundation; either version 2 of the License, or (at your

@@ -75,3 +75,20 @@ pub fn unescape(text: &str) -> String {
         [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
     entities.iter().fold(text.to_owned(), |text, (entity, char)| text.replace(entity, char))
 }
+
+/// Handle events for some time.
+#[allow(dead_code)]
+pub fn run_events(milliseconds: u64) {
+    let end = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
+    while std::time::Instant::now() < end {
+        glib::MainContext::default().iteration(false);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The dialog that is open.
+#[allow(dead_code)]
+pub fn open_dialog() -> Option<adw::AlertDialog> {
+    let windows = gtk::Window::list_toplevels();
+    windows.iter().find_map(|window| all::<adw::AlertDialog>(window).into_iter().next())
+}

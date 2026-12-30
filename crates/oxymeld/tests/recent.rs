@@ -18,22 +18,14 @@
 
 mod common;
 
+use common::{all, run_events};
 use gtk::prelude::*;
-use gtk::subclass::prelude::*;
 use gtk::{gio, glib};
 use oxymeld::recent::{recent_comparisons, RecentType};
-use oxymeld::ui::recentselector::RecentSelector;
+use oxymeld::ui::recentselector::recent_popover;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-
-fn run_events(milliseconds: u64) {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(milliseconds);
-    while std::time::Instant::now() < end {
-        gtk::main_iteration_do(false);
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
-}
 
 fn main() {
     common::init();
@@ -84,40 +76,33 @@ fn main() {
 
     // What the original has added
     run_events(700);
-    let items = gtk::RecentManager::default().unwrap().items();
-    let merge = items.iter().find(|i| i.display_name().is_some_and(|n| n == "one : two : three"));
-    let merge_uri = merge.expect("added by the original").uri().unwrap();
+    let items = gtk::RecentManager::default().items();
+    let merge = items.iter().find(|i| i.display_name() == "one : two : three");
+    let merge_uri = merge.expect("added by the original").uri();
     let (kind, found) = recent.read(&merge_uri).unwrap();
     assert_eq!(kind, RecentType::Merge);
     assert!(found.iter().zip(&files).all(|(a, b)| a.equal(b)) && found.len() == 3);
 
     // The selector shows them, and filters by name.
-    let selector: RecentSelector = glib::Object::new();
-    let popover = gtk::Popover::new(None::<&gtk::Widget>);
-    popover.add(&selector);
-    let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    let button = gtk::MenuButton::new();
-    button.set_popover(Some(&popover));
-    window.add(&button);
-    window.show_all();
-    popover.show_all();
-    popover.popup();
-    run_events(500);
-    let imp = selector.imp();
-    assert_eq!(imp.recent_chooser.uris().len(), 3);
-    imp.search_entry.set_text("THREE");
-    run_events(500);
-    assert_eq!(imp.recent_chooser.uris(), std::slice::from_ref(&merge_uri));
     let opened = Rc::new(RefCell::new(None));
     let log = opened.clone();
-    selector.connect_local("open-recent", false, move |args| {
-        log.replace(Some(args[1].get::<String>().unwrap()));
-        None
+    let popover = recent_popover(move |uri| {
+        log.replace(Some(uri.to_owned()));
     });
-    imp.recent_chooser.set_current_uri(&merge_uri).unwrap();
+    let button = gtk::MenuButton::builder().popover(&popover).build();
+    let window = gtk::Window::builder().child(&button).build();
+    window.present();
+    popover.popup();
+    run_events(500);
+    let list = all::<gtk::ListView>(&popover).remove(0);
+    let count = || list.model().unwrap().n_items();
+    assert_eq!(count(), 3);
+    all::<gtk::SearchEntry>(&popover)[0].set_text("THREE");
+    run_events(500);
+    assert_eq!(count(), 1);
+    list.emit_by_name::<()>("activate", &[&0u32]);
     run_events(50);
-    assert!(imp.open_button.is_sensitive());
-    imp.open_button.emit_clicked();
     assert_eq!(opened.borrow().as_deref(), Some(&*merge_uri));
+    assert!(!popover.is_visible());
     println!("recent: ok");
 }

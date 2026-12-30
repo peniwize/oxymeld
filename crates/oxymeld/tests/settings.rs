@@ -20,7 +20,6 @@ mod common;
 
 use gtk::prelude::*;
 use oxymeld::{settings, style};
-use sourceview4::prelude::*;
 use std::cell::RefCell;
 use std::fmt::Write;
 use std::rc::Rc;
@@ -59,10 +58,10 @@ fn main() {
     });
     let s = settings::settings();
     show(&out, "initial");
-    let manager = sourceview4::StyleSchemeManager::default().unwrap();
-    let mut ids: Vec<String> = manager.scheme_ids().iter().map(|s| s.to_string()).collect();
-    ids.sort();
-    ids.push("missing".to_owned());
+    // Those that the original has.  GtkSourceView 5 has other ones, too.
+    let mut ids: Vec<&str> = expected.lines().next().unwrap().split(' ').skip(1).collect();
+    ids.push("missing");
+    let manager = sourceview5::StyleSchemeManager::default();
     for id in &ids {
         s.set_string("style-scheme", id).unwrap();
         for dark in [true, false] {
@@ -75,10 +74,41 @@ fn main() {
     s.set_boolean("use-system-font", false).unwrap();
     show(&out, "font");
 
-    let out = out.borrow();
-    for (i, (got, want)) in out.lines().zip(expected.lines()).enumerate() {
-        assert_eq!(got, want, "line {i}");
+    // A scheme of GtkSourceView 5 can have a counterpart for the other mode, which is used then.
+    let is_same = |title: &str| match title.split(' ').collect::<Vec<_>>()[..] {
+        [id, dark @ ("0" | "1"), ..] => {
+            let other = if dark == "1" { "dark-variant" } else { "light-variant" };
+            let scheme = manager.scheme(id);
+            id == "meld-base" || scheme.is_none_or(|scheme| scheme.metadata(other).is_none())
+        }
+        _ => true,
+    };
+    // Each title with the colours after it, and which settings have changed
+    let sections = |text: &str| -> (Vec<String>, Vec<String>) {
+        let (changes, lines): (Vec<_>, Vec<_>) =
+            text.lines().map(str::to_owned).partition(|line| line.starts_with("changed "));
+        let mut sections: Vec<String> = Vec::new();
+        for line in lines {
+            if line.starts_with("schemes ") {
+                continue;
+            }
+            if line.contains(" meld-") {
+                sections.push(line);
+            } else if let Some(section) = sections.last_mut() {
+                *section += &format!("\n{line}");
+            }
+        }
+        (changes, sections)
+    };
+    let (changes, got) = sections(&out.borrow());
+    let (expected_changes, want) = sections(&expected);
+    assert_eq!(changes, expected_changes);
+    assert_eq!(got.len(), want.len());
+    let mut count = 0;
+    for (got, want) in got.iter().zip(&want).filter(|(_, want)| is_same(want)) {
+        assert_eq!(got, want);
+        count += 1;
     }
-    assert_eq!(out.lines().count(), expected.lines().count());
-    println!("{} schemes, {} lines equal", ids.len(), out.lines().count());
+    assert!(count > ids.len(), "too few are the same: {count}");
+    println!("{} schemes, {count} of {} states are the same in both", ids.len(), got.len());
 }

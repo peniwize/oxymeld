@@ -19,11 +19,13 @@
 
 mod common;
 
-use gtk::gio;
-use gtk::prelude::*;
+use adw::prelude::*;
+use common::all;
+use gtk::{gio, glib};
 use oxymeld::filediff::{FileComparisonMode, FileDiff};
 use oxymeld::melddoc::MeldDocExt;
 use oxymeld::settings;
+use oxymeld::ui::msgarea::MsgAreaController;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -38,8 +40,7 @@ fn spin(doc: &FileDiff) {
     let mut end = Instant::now() + Duration::from_millis(10);
     loop {
         let mut busy = false;
-        while gtk::events_pending() {
-            gtk::main_iteration();
+        while glib::MainContext::default().iteration(false) {
             busy = true;
         }
         if scheduler.tasks_pending() {
@@ -55,7 +56,7 @@ fn spin(doc: &FileDiff) {
 }
 
 fn tagged(buffer: &gtk::TextBuffer, name: &str) -> Vec<i32> {
-    let tag = buffer.tag_table().unwrap().lookup(name).unwrap();
+    let tag = buffer.tag_table().lookup(name).unwrap();
     let mut place = buffer.start_iter();
     let mut out = Vec::new();
     if place.starts_tag(Some(&tag)) {
@@ -75,16 +76,11 @@ fn dimmed(buffer: &gtk::TextBuffer, text: &str) -> Vec<i32> {
     ranges.filter(|&i| !matches!(text[i as usize], '\r' | '\n')).collect()
 }
 
-fn messages(widget: &gtk::Widget, found: &mut Vec<Vec<String>>) {
-    if widget.type_().name() == "MsgAreaController" {
-        found.push(Vec::new());
-    }
-    if let (Some(label), Some(last)) = (widget.downcast_ref::<gtk::Label>(), found.last_mut()) {
-        last.push(label.text().into());
-    }
-    if let Some(container) = widget.downcast_ref::<gtk::Container>() {
-        container.forall(|child| messages(child, found));
-    }
+/// The texts of the messages above the panes, and of their buttons
+fn messages(doc: &FileDiff) -> Vec<Vec<String>> {
+    let areas = all::<MsgAreaController>(doc).into_iter();
+    let texts = |area: &_| all::<gtk::Label>(area).iter().map(|l| l.text().into()).collect();
+    areas.map(|area| texts(&area)).collect()
 }
 
 fn show(doc: &FileDiff, folder: &str) -> Vec<String> {
@@ -93,7 +89,7 @@ fn show(doc: &FileDiff, folder: &str) -> Vec<String> {
     for i in 0..panes {
         let buffer = doc.buffer(i);
         let (start, end) = buffer.bounds();
-        let text = buffer.text(&start, &end, false).unwrap();
+        let text = buffer.text(&start, &end, false);
         out.push(format!("text {}", json!(text.as_str())));
         let cursor = buffer.iter_at_offset(buffer.cursor_position());
         let view = doc.view(i);
@@ -126,8 +122,7 @@ fn show(doc: &FileDiff, folder: &str) -> Vec<String> {
     names.sort();
     names.retain(|n| actions.is_action_enabled(n));
     out.push(format!("actions {}", names.join(" ")));
-    let mut found = Vec::new();
-    messages(doc.upcast_ref(), &mut found);
+    let found = messages(doc);
     out.push(format!("messages {}", json!(found)).replace(folder, "DIR"));
     out.push(format!("label {}", json!(doc.label_text())).replace(folder, "DIR"));
     out
@@ -156,7 +151,9 @@ fn run(doc: &FileDiff, op: &Value) {
             let [start, end] = [2, 3].map(|i| buffer.iter_at_offset(number(&op[i])));
             buffer.select_range(&start, &end);
         }
-        "focus" => doc.view(number(&op[1]) as usize).grab_focus(),
+        "focus" => {
+            doc.view(number(&op[1]) as usize).grab_focus();
+        }
         "blanks" => doc.set_ignore_blank_lines(op[1].as_bool().unwrap()),
         "action" => {
             let actions = &doc.implementation().base().unwrap().view_action_group;
@@ -165,7 +162,7 @@ fn run(doc: &FileDiff, op: &Value) {
         "wait" => {
             let end = Instant::now() + Duration::from_millis(100);
             while Instant::now() < end {
-                gtk::main_iteration_do(false);
+                glib::MainContext::default().iteration(false);
             }
         }
         op => panic!("operation {op}"),
@@ -176,7 +173,14 @@ fn run(doc: &FileDiff, op: &Value) {
 fn normalise(line: &str) -> String {
     match line.split_once(' ') {
         Some((name @ ("text" | "changes" | "cursor" | "messages" | "label"), value)) => {
-            format!("{name} {}", serde_json::from_str::<Value>(value).unwrap())
+            let mut value: Value = serde_json::from_str(value).unwrap();
+            if name == "messages" {
+                // The buttons have another order.
+                for texts in value.as_array_mut().unwrap() {
+                    texts.as_array_mut().unwrap().sort_by_key(Value::to_string);
+                }
+            }
+            format!("{name} {value}")
         }
         _ => line.to_owned(),
     }
@@ -192,8 +196,7 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
             None => steps.last_mut().unwrap().1.push(normalise(line)),
         }
     }
-    let window = gtk::Window::new(gtk::WindowType::Toplevel);
-    window.set_default_size(900, 600);
+    let window = adw::Window::builder().default_width(900).default_height(600).build();
     let (open, _) = &steps[0];
     let contents = open[2].as_array().unwrap();
     let mode = match open[1].as_str().unwrap() {
@@ -210,37 +213,14 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
         })
         .collect();
     let doc = FileDiff::new(contents.len(), mode);
-    window.add(&doc);
-    doc.show();
-    window.show();
+    window.set_content(Some(&doc));
     window.present();
     while !window.is_active() {
-        gtk::main_iteration_do(false);
+        glib::MainContext::default().iteration(false);
     }
     doc.set_files(&files, &[]);
     while !doc.implementation().base().unwrap().scheduler.tasks_pending() {
-        gtk::main_iteration_do(false);
-    }
-    if std::env::var_os("LEAK").is_some() {
-        for stage in ["new", "shown"] {
-            let window = gtk::Window::new(gtk::WindowType::Toplevel);
-            let doc = FileDiff::new(contents.len(), mode);
-            let weak = doc.downgrade();
-            window.add(&doc);
-            if stage == "shown" {
-                doc.show();
-                window.show();
-                spin(&doc);
-            }
-            window.remove(&doc);
-            eprintln!("{stage}: {} references", doc.ref_count());
-            drop(doc);
-            unsafe { window.destroy() };
-            for _ in 0..50 {
-                gtk::main_iteration_do(false);
-            }
-            eprintln!("{stage}: alive {}", weak.upgrade().is_some());
-        }
+        glib::MainContext::default().iteration(false);
     }
     let mut history = Vec::new();
     let mut result = Ok(steps.len());
@@ -273,12 +253,14 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
     }
     // Closing must free everything, or the memory of each closed tab would be lost.
     let weak = doc.downgrade();
-    window.remove(&doc);
+    window.set_content(None::<&gtk::Widget>);
     drop(doc);
-    unsafe { window.destroy() };
+    window.destroy();
+    // GTK keeps what had the focus in a window as long as the window exists.
+    drop(window);
     let end = Instant::now() + Duration::from_millis(500);
     while weak.upgrade().is_some() && Instant::now() < end {
-        gtk::main_iteration_do(false);
+        glib::MainContext::default().iteration(false);
     }
     if result.is_ok() && weak.upgrade().is_some() {
         return Err("the comparison has not been freed".into());
@@ -288,10 +270,12 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
 
 fn main() {
     common::init();
+    adw::init().unwrap();
     oxymeld::register_resources().unwrap();
     oxymeld::style::add_search_path();
     settings::create_settings().unwrap();
-    gtk::IconTheme::default().unwrap().add_resource_path("/io/github/peniwize/Oxymeld/icons");
+    gtk::IconTheme::for_display(&gtk::gdk::Display::default().unwrap())
+        .add_resource_path("/io/github/peniwize/Oxymeld/icons");
     settings::settings().set_boolean("ignore-blank-lines", false).unwrap();
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
     let folder = std::env::temp_dir().join(format!("meld-filediff-{}", std::process::id()));

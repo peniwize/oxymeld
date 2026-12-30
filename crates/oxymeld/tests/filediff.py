@@ -133,12 +133,20 @@ def dimmed(buf):
 
 
 def messages(widget, found):
+    if not widget.get_visible():
+        return
     if type(widget).__name__ == "MsgAreaController":
         found.append([])
-    if isinstance(widget, Gtk.Label) and found:
-        found[-1].append(widget.get_text())
-    if isinstance(widget, Gtk.Container):
+        labels(widget, found[-1])
+    elif isinstance(widget, Gtk.Container):
         widget.forall(messages, found)
+
+
+def labels(widget, found):
+    if isinstance(widget, Gtk.Label):
+        found.append(widget.get_text())
+    elif isinstance(widget, Gtk.Container):
+        widget.forall(labels, found)
 
 
 def show():
@@ -156,8 +164,9 @@ def show():
     print("cursor", json.dumps([c.pane, c.line, c.chunk, c.prev, c.next, c.prev_conflict,
                                 c.next_conflict]))
     actions = doc.view_action_group
+    # "text-filter" only opens a menu.
     print("actions", " ".join(n for n in sorted(actions.list_actions())
-                              if actions.get_action_enabled(n)))
+                              if actions.get_action_enabled(n) and n != "text-filter"))
     found = []
     messages(doc, found)
     print("messages", json.dumps(found).replace(folder, "DIR"))

@@ -46,7 +46,7 @@ use crate::settings::{bind_settings_view, meld_settings};
 use crate::sourceview::{MeldSourceMap, MeldSourceView};
 use crate::ui::filebutton::MeldFileButton;
 use crate::ui::findbar::FindBar;
-use crate::ui::gtkutil::{popup_menu, property_action};
+use crate::ui::gtkutil::{follow_focus, popup_menu, property_action};
 use crate::ui::msgarea::MsgAreaController;
 use crate::ui::pathlabel::PathLabel;
 use crate::ui::statusbar::MeldStatusBar;
@@ -702,26 +702,17 @@ mod imp {
         fn set_up_pane(&self, pane: usize) {
             let obj = &*self.obj();
             let view = obj.view(pane);
-            let focus = gtk::EventControllerFocus::new();
             let weak = obj.downgrade();
-            focus.connect_enter(move |_| {
+            follow_focus(view, move |is_focused| {
                 if let Some(obj) = weak.upgrade() {
-                    guard(|| {
+                    if is_focused {
                         obj.on_focus_in(pane);
-                        obj.update_change_actions();
-                    });
-                }
-            });
-            let weak = obj.downgrade();
-            focus.connect_leave(move |_| {
-                if let Some(obj) = weak.upgrade() {
-                    guard(|| {
+                    } else {
                         obj.on_focus_out();
-                        obj.update_change_actions();
-                    });
+                    }
+                    obj.update_change_actions();
                 }
             });
-            view.add_controller(focus);
 
             // Before the menu of GtkTextView is shown
             let click = gtk::GestureClick::builder()

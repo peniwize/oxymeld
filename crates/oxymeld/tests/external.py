@@ -42,7 +42,7 @@ def look():
     for window in Gtk.Window.list_toplevels():
         if isinstance(window, Gtk.MessageDialog) and window.get_visible():
             secondary = Pango.parse_markup(window.props.secondary_text, -1, "\0")[2]
-            print("dialog", window.props.text, "|", secondary, "|", int(window.props.message_type))
+            print("dialog", window.props.text, "|", secondary)
             window.response(Gtk.ResponseType.CLOSE)
     return True
 

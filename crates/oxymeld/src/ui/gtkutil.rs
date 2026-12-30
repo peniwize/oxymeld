@@ -20,6 +20,8 @@ use crate::buffer::BufferPlaces;
 use crate::misc::guard;
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib, graphene};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// Let the desktop open a URI.
 pub fn show_uri(uri: &str) {
@@ -137,4 +139,43 @@ pub fn property_action(
         }
     });
     action
+}
+
+/// The window of a widget, with what is connected to it
+type Connected = Option<(glib::WeakRef<gtk::Window>, [glib::SignalHandlerId; 2])>;
+
+/// Call a function when a widget gets the focus in an active window, and when it loses it.
+///
+/// GtkEventControllerFocus does not always tell this: when the focus goes from one widget to
+/// another while GTK handles something else, both can be left as if they had it.
+pub fn follow_focus(widget: &impl IsA<gtk::Widget>, changed: impl Fn(bool) + 'static) {
+    let has_focus = Cell::new(false);
+    let weak = widget.upcast_ref::<gtk::Widget>().downgrade();
+    let update = Rc::new(move || {
+        let Some(widget) = weak.upgrade() else { return };
+        let window = widget.root().and_downcast::<gtk::Window>();
+        let window = window.filter(|window| window.is_active());
+        let focus = window.and_then(|window| RootExt::focus(&window));
+        let is_focused = focus.as_ref() == Some(&widget);
+        if has_focus.replace(is_focused) != is_focused {
+            guard(|| changed(is_focused));
+        }
+    });
+    let connected: RefCell<Connected> = RefCell::default();
+    widget.upcast_ref::<gtk::Widget>().connect_root_notify(move |widget| {
+        if let Some((window, handlers)) = connected.take() {
+            if let Some(window) = window.upgrade() {
+                handlers.into_iter().for_each(|handler| window.disconnect(handler));
+            }
+        }
+        if let Some(window) = widget.root().and_downcast::<gtk::Window>() {
+            let (first, second) = (update.clone(), update.clone());
+            let handlers = [
+                window.connect_focus_widget_notify(move |_| first()),
+                window.connect_is_active_notify(move |_| second()),
+            ];
+            connected.replace(Some((window.downgrade(), handlers)));
+        }
+        update();
+    });
 }

@@ -1,6 +1,9 @@
 <style-scheme id="meld-dark" name="Meld dark scheme" version="1.0" parent-scheme="solarized-dark">
   <author>Kai Willadsen</author>
   <description>Dark color scheme for Meld highlighting</description>
+  <metadata>
+    <property name="variant">dark</property>
+  </metadata>
 
   <!-- Meld -->
   <style name="meld:insert" background="#123806" foreground="#4e6206" line-background="#245515"/>

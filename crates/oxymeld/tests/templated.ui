@@ -1,8 +1,0 @@
-<interface><template class="TestTemplated" parent="GtkBox">
-<signal name="focus" handler="focus" swapped="no"/>
-<child><object class="GtkButton" id="button"><property name="visible">1</property>
-  <signal name="clicked" handler="after" after="yes" swapped="no"/>
-  <signal name="clicked" handler="before" swapped="no"/>
-  <signal name="clicked" handler="panic" swapped="no"/>
-  <signal name="notify::label" handler="label" swapped="no"/>
-</object></child></template></interface>

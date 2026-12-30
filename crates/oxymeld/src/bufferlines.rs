@@ -222,7 +222,7 @@ impl BufferLines {
         let mut filter_failed = false;
         if start < end {
             let from = self.buffer.start_of_line(start as i32);
-            let to = self.buffer.iter_at_line_or_eof(end as i32);
+            let to = self.buffer.start_of_line(end as i32);
             let texts = LineTexts::read(&self.buffer, start..end);
             let dimmed = self.buffer.tag_table().lookup("dimmed");
             if let Some(dimmed) = &dimmed {

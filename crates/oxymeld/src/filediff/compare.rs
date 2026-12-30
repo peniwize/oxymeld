@@ -21,6 +21,7 @@
 
 use super::edit::Texts;
 use super::{FileComparisonMode, FileDiff, MSG_SAME, MSG_SLOW_HIGHLIGHT};
+use crate::buffer::BufferPlaces;
 use crate::buffer::{BufferAction, MeldBuffer};
 use crate::misc::{error_dialog, guard};
 use crate::sourceview::language_from_file;
@@ -92,7 +93,7 @@ async fn compute_in_thread(
 }
 
 fn chunk_iters(buffer: &MeldBuffer, start: i64, end: i64) -> (TextIter, TextIter) {
-    (buffer.iter_at_line_or_eof(start as i32), buffer.iter_at_line_or_eof(end as i32))
+    (buffer.start_of_line(start as i32), buffer.start_of_line(end as i32))
 }
 
 fn newline_label(newline: NewlineType) -> String {

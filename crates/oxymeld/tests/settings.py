@@ -42,8 +42,10 @@ def show(title):
             print(name, *(round(v * 1000) for v in (c.red, c.green, c.blue, c.alpha)))
 
 
+ids = sorted(manager.get_scheme_ids())
+print("schemes", *ids)
 show("initial")
-for scheme in sorted(manager.get_scheme_ids()) + ["missing"]:
+for scheme in ids + ["missing"]:
     settings.settings.set_string("style-scheme", scheme)
     for dark in (True, False):
         settings.settings.set_boolean("prefer-dark-theme", dark)

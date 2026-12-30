@@ -1,6 +1,10 @@
 <style-scheme id="meld-base" name="Classic (Meld)" version="1.0" parent-scheme="classic">
   <author>Kai Willadsen</author>
   <description>Base color scheme for Meld highlighting</description>
+  <metadata>
+    <property name="variant">light</property>
+    <property name="dark-variant">meld-dark</property>
+  </metadata>
 
   <!-- Meld -->
   <style name="meld:insert" background="#d0ffa3" foreground="#008800" line-background="#a5ff4c"/>

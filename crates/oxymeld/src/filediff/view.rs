@@ -183,8 +183,8 @@ impl FileDiff {
             view.scroll_to_mark(&buffer.get_insert(), tolerance, true, 0.5, 0.5);
         }
         // Help the eye to find the change.
-        let [start, end] = [start, end]
-            .map(|line| buffer.create_mark(None, &buffer.iter_at_line_or_eof(line), true));
+        let [start, end] =
+            [start, end].map(|line| buffer.create_mark(None, &buffer.start_of_line(line), true));
         let kind = AnimationType::Stroke;
         view.add_fading_highlight((start, end), "focus-highlight", 400_000, kind, 0.3);
     }

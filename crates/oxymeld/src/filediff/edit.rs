@@ -130,8 +130,8 @@ impl FileDiff {
 
     fn lines_of_chunk(&self, pane: usize, chunk: &DiffChunk) -> String {
         let buffer = self.buffer(pane);
-        let start = buffer.iter_at_line_or_eof(chunk.start_a as i32);
-        let end = buffer.iter_at_line_or_eof(chunk.end_a as i32);
+        let start = buffer.start_of_line(chunk.start_a as i32);
+        let end = buffer.start_of_line(chunk.end_a as i32);
         buffer.text(&start, &end, false).into()
     }
 
@@ -147,7 +147,7 @@ impl FileDiff {
             // The last line has no line end.
             text.push('\n');
         }
-        let start = buffer.create_mark(None, &buffer.iter_at_line_or_eof(line), true);
+        let start = buffer.create_mark(None, &buffer.start_of_line(line), true);
         let end = buffer.insert_at_line(line, &text);
         self.highlight(to, (start, buffer.create_mark(None, &end, true)), "insert");
     }
@@ -157,8 +157,8 @@ impl FileDiff {
         let buffer = self.buffer(to);
         let text = self.lines_of_chunk(from, chunk);
         let line = chunk.start_b as i32;
-        let mut start = buffer.iter_at_line_or_eof(line);
-        let mut end = buffer.iter_at_line_or_eof(chunk.end_b as i32);
+        let mut start = buffer.start_of_line(line);
+        let mut end = buffer.start_of_line(chunk.end_b as i32);
         let start_mark = buffer.create_mark(None, &start, true);
         buffer.begin_user_action();
         buffer.delete(&mut start, &mut end);
@@ -173,12 +173,12 @@ impl FileDiff {
 
     fn delete_chunk(&self, pane: usize, chunk: &DiffChunk) {
         let buffer = self.buffer(pane);
-        let mut start = buffer.iter_at_line_or_eof(chunk.start_a as i32);
+        let mut start = buffer.start_of_line(chunk.start_a as i32);
         if chunk.end_a as i32 >= buffer.line_count() {
             // Remove the previous line end, because the last line has none.
             start.backward_cursor_position();
         }
-        let mut end = buffer.iter_at_line_or_eof(chunk.end_a as i32);
+        let mut end = buffer.start_of_line(chunk.end_a as i32);
         buffer.delete(&mut start, &mut end);
         let marks =
             (buffer.create_mark(None, &start, true), buffer.create_mark(None, &start, true));

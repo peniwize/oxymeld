@@ -19,7 +19,7 @@
 
 mod common;
 
-use gtk::prelude::*;
+use adw::prelude::*;
 use gtk::{gio, glib, pango};
 use oxymeld::{externalhelpers, settings, style};
 use std::cell::RefCell;
@@ -87,6 +87,7 @@ fn prepare(dir: &Path, log: &Path) -> Vec<Vec<u8>> {
 
 fn main() {
     common::init();
+    adw::init().unwrap();
     let source = env!("CARGO_MANIFEST_DIR");
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("external");
     let _ = std::fs::remove_dir_all(&dir);
@@ -118,17 +119,11 @@ fn main() {
     let out = Rc::new(RefCell::new(String::new()));
     let messages = out.clone();
     glib::timeout_add_local(Duration::from_millis(20), move || {
-        for window in gtk::Window::list_toplevels() {
-            if let Some(d) = window.downcast_ref::<gtk::MessageDialog>().filter(|d| d.is_visible())
-            {
-                let text = |name| d.property::<Option<String>>(name).unwrap_or_default();
-                let kind = d.message_type().to_value();
-                let kind = glib::EnumValue::from_value(&kind).unwrap().1.value();
-                let (text, more) = (text("text"), text("secondary-text"));
-                let more = pango::parse_markup(&more, '\0').unwrap().1;
-                let _ = writeln!(messages.borrow_mut(), "dialog {text} | {more} | {kind}");
-                d.response(gtk::ResponseType::Close);
-            }
+        if let Some(d) = common::open_dialog() {
+            let more = pango::parse_markup(&d.body(), '\0').unwrap().1;
+            let heading = d.heading().unwrap_or_default();
+            let _ = writeln!(messages.borrow_mut(), "dialog {heading} | {more}");
+            d.force_close();
         }
         glib::ControlFlow::Continue
     });
@@ -142,7 +137,7 @@ fn main() {
         externalhelpers::open_files_external(&[file], text(2).parse().unwrap());
         let end = Instant::now() + Duration::from_millis(400);
         while Instant::now() < end {
-            gtk::main_iteration_do(false);
+            glib::MainContext::default().iteration(false);
             std::thread::sleep(Duration::from_millis(5));
         }
         if let Ok(arguments) = std::fs::read(&log) {

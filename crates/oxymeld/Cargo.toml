@@ -27,10 +27,6 @@ glib-unix = "0.22"
 serde_json = "1"
 
 [[test]]
-name = "foundation"
-harness = false
-
-[[test]]
 name = "settings"
 harness = false
 
