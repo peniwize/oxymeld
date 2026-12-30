@@ -161,14 +161,14 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Up</property>
+                <property name="accelerator">&lt;primary&gt;Page_Up</property>
                 <property name="title" translatable="yes" context="shortcut window">Go to previous tab</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;primary&gt;&lt;alt&gt;Page_Down</property>
+                <property name="accelerator">&lt;primary&gt;Page_Down</property>
                 <property name="title" translatable="yes" context="shortcut window">Go to next tab</property>
               </object>
             </child>
@@ -182,14 +182,14 @@
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Up</property>
+                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;Page_Up</property>
                 <property name="title" translatable="yes" context="shortcut window">Move tab left</property>
               </object>
             </child>
             <child>
               <object class="GtkShortcutsShortcut">
                 <property name="visible">True</property>
-                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;&lt;alt&gt;Page_Down</property>
+                <property name="accelerator">&lt;shift&gt;&lt;primary&gt;Page_Down</property>
                 <property name="title" translatable="yes" context="shortcut window">Move tab right</property>
               </object>
             </child>

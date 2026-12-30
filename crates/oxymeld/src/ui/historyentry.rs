@@ -20,138 +20,66 @@
 //!
 //! Until there is a file of our own, that of Meld is read, so the format must remain the same.
 
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{glib, pango};
-use std::cell::RefCell;
+use crate::ui::chooser::chooser;
+use gtk::glib;
 use std::path::PathBuf;
 
 /// Shorter texts are not kept.
 const MIN_ITEM_LEN: usize = 3;
 const HISTORY_LENGTH: usize = 10;
 
-/// The columns of the list: the first line, and the whole text
-const FIRST_LINE: u32 = 0;
-const TEXT: u32 = 1;
+/// A button that lets the user choose one of the texts in a section of the file.
+pub fn history_button(
+    label: &str,
+    id: &'static str,
+    chosen: impl Fn(String) + 'static,
+) -> gtk::MenuButton {
+    let choices = move || {
+        let label = |text: &String| first_line(text).to_owned();
+        history(id).into_iter().map(|text| (label(&text), text)).collect()
+    };
+    let popover = chooser(label, choices, |_| false, chosen);
+    gtk::MenuButton::builder()
+        .label(label)
+        .popover(&popover)
+        .sensitive(!history(id).is_empty())
+        .build()
+}
 
-mod imp {
-    use super::*;
+/// The texts in a section, the last one first
+pub fn history(id: &str) -> Vec<String> {
+    let mut texts = read_history(&read_file(), id);
+    texts.truncate(HISTORY_LENGTH - 1);
+    texts
+}
 
-    #[derive(Default, glib::Properties)]
-    #[properties(wrapper_type = super::HistoryCombo)]
-    pub struct HistoryCombo {
-        /// The section of the file.  Set by the template.
-        #[property(get, set = Self::set_history_id, nullable)]
-        history_id: RefCell<Option<String>>,
+/// Add a text at the start of a section, and store it.
+pub fn prepend_history(id: &str, text: &str) {
+    if text.chars().count() <= MIN_ITEM_LEN {
+        return;
     }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for HistoryCombo {
-        const NAME: &'static str = "HistoryCombo";
-        type Type = super::HistoryCombo;
-        type ParentType = gtk::ComboBox;
-
-        fn class_init(class: &mut Self::Class) {
-        }
-    }
-
-    #[glib::derived_properties]
-    impl ObjectImpl for HistoryCombo {
-        fn constructed(&self) {
-            self.parent_constructed();
-            let obj = self.obj();
-            let text = String::static_type();
-            obj.set_model(Some(&gtk::ListStore::new(&[text, text])));
-            let cell = gtk::CellRendererText::new();
-            cell.set_width_chars(60);
-            cell.set_ellipsize(pango::EllipsizeMode::End);
-            CellLayoutExt::pack_start(&*obj, &cell, true);
-            CellLayoutExt::add_attribute(&*obj, &cell, "text", FIRST_LINE as i32);
-        }
-    }
-
-    impl WidgetImpl for HistoryCombo {}
-    crate::subclassable!(HistoryCombo: gtk::ComboBox);
-
-    impl HistoryCombo {
-        fn set_history_id(&self, id: Option<String>) {
-            self.history_id.replace(id.clone());
-            let (Some(id), Some(store)) = (id, self.obj().store()) else { return };
-            store.clear();
-            for text in read_history(&read_file(), &id).iter().take(HISTORY_LENGTH - 1) {
-                store.append_text(None, text);
-            }
-        }
+    // Read again, in case that another window has changed the file.
+    let texts = prepended(history(id), text);
+    let content = write_history(&read_file(), id, &texts);
+    let path = history_file();
+    let written =
+        std::fs::create_dir_all(path.with_file_name("")).map_err(|e| e.to_string()).and_then(
+            |()| glib::file_set_contents(&path, content.as_bytes()).map_err(|e| e.to_string()),
+        );
+    if let Err(error) = written {
+        glib::g_critical!("oxymeld", "Cannot write {}: {error}", path.display());
     }
 }
 
-glib::wrapper! {
-    pub struct HistoryCombo(ObjectSubclass<imp::HistoryCombo>)
-        @extends gtk::ComboBox, gtk::Widget,
-        @implements gtk::Buildable, gtk::CellEditable, gtk::CellLayout;
-}
-
-trait HistoryStore {
-    fn append_text(&self, position: Option<u32>, text: &str);
-    fn text(&self, row: &gtk::TreeIter) -> String;
-}
-
-impl HistoryStore for gtk::ListStore {
-    fn append_text(&self, position: Option<u32>, text: &str) {
-        self.insert_with_values(position, &[(FIRST_LINE, &first_line(text)), (TEXT, &text)]);
-    }
-
-    fn text(&self, row: &gtk::TreeIter) -> String {
-        self.value(row, TEXT as i32).get().unwrap_or_default()
-    }
-}
-
-impl HistoryCombo {
-    fn store(&self) -> Option<gtk::ListStore> {
-        self.model().and_downcast()
-    }
-
-    /// The text that the user has chosen.
-    pub fn active_text(&self) -> Option<String> {
-        Some(self.store()?.text(&self.active_iter()?))
-    }
-
-    /// Add a text at the start of the list, and store the list.
-    pub fn prepend_history(&self, text: &str) {
-        let Some(store) = self.store() else { return };
-        if text.chars().count() <= MIN_ITEM_LEN {
-            return;
+fn prepended(mut texts: Vec<String>, text: &str) -> Vec<String> {
+    match texts.iter().position(|t| t == text) {
+        Some(old) => {
+            texts.remove(old);
         }
-        let rows = || {
-            let next = |row: &gtk::TreeIter| crate::treehelpers::next_sibling(&store, row);
-            std::iter::successors(store.iter_first(), next)
-        };
-        let old = rows().find(|row| store.text(row) == text);
-        match old {
-            Some(row) => {
-                store.remove(&row);
-            }
-            None => {
-                for row in rows().skip(HISTORY_LENGTH - 2).collect::<Vec<_>>() {
-                    store.remove(&row);
-                }
-            }
-        }
-        store.append_text(Some(0), text);
-
-        let Some(id) = self.history_id() else { return };
-        let texts: Vec<String> = rows().map(|row| store.text(&row)).collect();
-        // Read again, in case that another window has changed another section.
-        let content = write_history(&read_file(), &id, &texts);
-        let path = history_file();
-        let written =
-            std::fs::create_dir_all(path.with_file_name("")).map_err(|e| e.to_string()).and_then(
-                |()| glib::file_set_contents(&path, content.as_bytes()).map_err(|e| e.to_string()),
-            );
-        if let Err(error) = written {
-            glib::g_critical!("oxymeld", "Cannot write {}: {error}", path.display());
-        }
+        None => texts.truncate(HISTORY_LENGTH - 2),
     }
+    texts.insert(0, text.to_owned());
+    texts
 }
 
 fn history_file() -> PathBuf {
@@ -286,6 +214,18 @@ mod tests {
         assert_eq!(read[..3], [&texts[0], &texts[1], &texts[10]].map(String::clone));
         assert_eq!(read_history(&new, "last"), ["b"]);
         assert!(read_history(&new, "none").is_empty());
+    }
+
+    #[test]
+    fn prepending() {
+        let texts: Vec<String> = (0..9).map(|i| format!("text {i}")).collect();
+        let new = prepended(texts.clone(), "new");
+        assert_eq!((new.len(), &new[0], &new[8]), (9, &"new".to_owned(), &texts[7]));
+        let moved = prepended(texts.clone(), "text 4");
+        assert_eq!(
+            (moved.len(), &moved[0], &moved[4], &moved[5]),
+            (9, &texts[4], &texts[3], &texts[5])
+        );
     }
 
     #[test]

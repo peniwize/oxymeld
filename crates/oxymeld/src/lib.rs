@@ -29,17 +29,17 @@ pub mod externalhelpers;
 pub mod filediff;
 pub mod fileio;
 pub mod gutterrendererchunk;
-//PORT pub mod imagediff;
+pub mod imagediff;
 pub mod inlinematcher;
 pub mod iohelpers;
 pub mod linkmap;
 pub mod melddoc;
 pub mod menuhelpers;
 pub mod misc;
-//PORT pub mod newdifftab;
-//PORT pub mod patchdialog;
+pub mod newdifftab;
+pub mod patchdialog;
 pub mod platform;
-//PORT pub mod preferences;
+pub mod preferences;
 pub mod recent;
 pub mod settings;
 pub mod sourceview;
@@ -110,15 +110,8 @@ macro_rules! stub_doc {
     };
 }
 stub_doc!(dirdiff, DirDiff);
-stub_doc!(imagediff, ImageDiff);
-stub_doc!(newdifftab, NewDiffTab);
 stub_doc!(vcview, VcView);
 impl dirdiff::DirDiff {
-    pub fn new(_: usize) -> Self {
-        Self::stub()
-    }
-}
-impl imagediff::ImageDiff {
     pub fn new(_: usize) -> Self {
         Self::stub()
     }
@@ -127,23 +120,6 @@ impl vcview::VcView {
     #[allow(clippy::new_without_default)]
     pub fn new() -> Self {
         Self::stub()
-    }
-}
-impl newdifftab::NewDiffTab {
-    pub fn new(_: &window::MeldWindow) -> Self {
-        Self::stub()
-    }
-}
-pub mod preferences {
-    pub fn show(_: Option<&gtk::Window>) {}
-}
-pub mod patchdialog {
-    pub struct PatchDialog;
-    impl PatchDialog {
-        pub fn new(_: &crate::filediff::FileDiff) -> Self {
-            PatchDialog
-        }
-        pub fn show(&self) {}
     }
 }
 //PORT-STUBS-END

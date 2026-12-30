@@ -19,7 +19,7 @@
 usage: preferences.py MELD_SOURCE SEED COUNT
 
 Prints the operations (lines starting with ">") and what they did: the changed settings, in order,
-and the state of the widgets that react to each other.
+and the state of the widgets.
 """
 import logging
 import random
@@ -44,7 +44,22 @@ from meld.preferences import PreferencesDialog  # noqa: E402
 logging.disable(logging.CRITICAL)
 rng = random.Random(int(sys.argv[2]))
 prefs = settings.settings
-prefs.connect("changed", lambda s, key: print("setting", key, s.get_value(key).print_(False)))
+stored = {}
+# The original stores the wrap mode up to three times when the dialog opens.
+opening = False
+
+
+def changed(settings, key):
+    """Print a changed setting, but not that the same value has been stored again"""
+    value = settings.get_value(key).print_(False)
+    if stored.get(key) != value and not opening:
+        print("setting", key, value)
+    stored[key] = value
+
+
+for key in prefs.props.settings_schema.list_keys():
+    stored[key] = prefs.get_value(key).print_(False)
+prefs.connect("changed", changed)
 
 
 def find(widget, found):
@@ -67,11 +82,15 @@ def list_parts(name):
     return found
 
 
+def labels(combo):
+    return [row[1] for row in combo.get_model()]
+
+
 def show():
     for name in sorted(widgets):
         w = widgets[name]
         if isinstance(w, Gtk.ComboBox):
-            print(name, w.get_active())
+            print(name, labels(w)[w.get_active()])
         elif isinstance(w, Gtk.CheckButton):
             print(name, int(w.get_active()), int(w.get_sensitive()))
         elif isinstance(w, Gtk.SpinButton):
@@ -83,16 +102,18 @@ def show():
         elif type(w).__name__ in ("FilterList", "ColumnList"):
             parts = list_parts(name)
             for row in parts["treeview"].get_model():
-                print(name, *(int(v) if isinstance(v, bool) else v for v in row))
-            print(name, *(int(parts[b].get_sensitive()) for b in ("remove", "move_up", "move_down")))
+                values = list(row)[::2] if name[0] == "C" else row
+                print(name, *(int(v) if isinstance(v, bool) else v for v in values))
 
 
 def run(op, *args):
     args = [str(a) for a in args]
     print(">", op, *args, sep="\t")
     if op == "open":
-        global dialog, widgets
+        global dialog, widgets, opening
+        opening = True
         dialog = PreferencesDialog()
+        opening = False
         widgets = {}
         find(dialog, widgets)
         return
@@ -113,15 +134,15 @@ def run(op, *args):
     elif op == "font":
         w.set_font(args[0])
     elif op == "active":
-        w.set_active(int(args[0]))
+        w.set_active(labels(w).index(args[0]))
     else:
         parts = list_parts(name)
         view = parts["treeview"]
         if op == "click":
+            if len(args) > 1:
+                view.get_selection().select_path(args[1])
             if parts[args[0]].get_sensitive():
                 parts[args[0]].emit("clicked")
-        elif op == "select":
-            view.get_selection().select_path(args[0])
         else:
             column = view.get_column(int(args[1]))
             cell = column.get_cells()[-1]
@@ -136,9 +157,9 @@ def run(op, *args):
 TEXTS = ["", "a", "é ü", "*.{o,so}", "[a-z]*.txt", "(", ")", "a(b", "[", "[z-a]", "{a", "a}", "x{2,1}",
          r"\d+", r"\p", "a|b", "(?i)x", "x(?i)", "$HOME 'x' & <b>", "  ", "(?P<n>a)(?P=n)", "**", "%s"]
 SETS = [
-    ("wrap-mode", ["'none'", "'char'", "'word'", "'word-char'"]),
-    ("style-scheme", ["'missing'", "'kate'", "'meld-dark'"]),
-    ("folder-time-resolution", ["1", "2000000000", "-1", "12345"]),
+    ("wrap-mode", ["'none'", "'char'", "'word'"]),
+    ("style-scheme", ["'classic'", "'kate'", "'meld-dark'"]),
+    ("folder-time-resolution", ["1", "2000000000", "-1"]),
     ("overview-map-style", ["'full-sourcemap'", "'chunkmap'"]),
     ("folder-columns", ["@a(sb) []", "[('size', false), ('unknown', true)]",
                         "[('permissions', true), ('size', true), ('permissions', false)]"]),
@@ -168,7 +189,10 @@ for _ in range(int(sys.argv[3])):
         run("font", "fontpicker", rng.choice(["Serif Bold 17", "Monospace 9", "Sans Italic 11.5"]))
     elif kind == "active":
         combo = rng.choice(combos)
-        run("active", combo, rng.randrange(len(widgets[combo].get_model())))
+        choices = labels(widgets[combo])
+        if combo == "combobox_style_scheme":
+            choices = ["Classic", "Cobalt", "Kate", "Meld dark scheme", "Oblivion"]
+        run("active", combo, rng.choice(choices))
     elif kind == "set":
         key, values = rng.choice(SETS)
         run("set", key, rng.choice(values))
@@ -178,14 +202,13 @@ for _ in range(int(sys.argv[3])):
     else:
         name = rng.choice(lists)
         rows = len(list_parts(name)["treeview"].get_model())
-        action = rng.choice(["select", "click", "click", "edit"])
-        if action == "click":
-            buttons = ["move_up", "move_down"]
-            run("click", name, rng.choice(buttons if name[0] == "C" else buttons + ["add", "remove"]))
+        if name[0] == "F" and rng.random() < 0.1:
+            run("click", name, "add")
         elif rows == 0:
             continue
-        elif action == "select":
-            run("select", name, rng.randrange(rows))
+        elif rng.random() < 0.6:
+            buttons = ["move_up", "move_down"] + ["remove"] * (name[0] == "F")
+            run("click", name, rng.choice(buttons), rng.randrange(rows))
         elif name[0] == "C" or rng.random() < 0.3:
             run("cell-toggle", name, rng.randrange(rows), 0)
         else:

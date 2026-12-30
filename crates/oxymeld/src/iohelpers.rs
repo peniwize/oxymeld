@@ -19,6 +19,7 @@
 //! File dialogs, trash and short names of files; a port of `meld/iohelpers.py`.
 
 use crate::misc::{ask, question, CANCEL};
+use crate::window::is_directory;
 use adw::ResponseAppearance;
 use gtk::gio::prelude::FileExt as _;
 use gtk::prelude::*;
@@ -78,6 +79,8 @@ pub async fn prompt_save_filename(
 }
 
 /// Ask for a file or folder to open.  An error is reported, and None is returned.
+///
+/// `initial` is the file or folder that is selected first, or the folder that contains the files.
 pub async fn choose(
     title: &str,
     is_folder: bool,
@@ -86,7 +89,9 @@ pub async fn choose(
 ) -> Option<gio::File> {
     let dialog = gtk::FileDialog::builder().title(title).build();
     match initial {
-        Some(folder) if is_folder => dialog.set_initial_folder(Some(folder)),
+        Some(folder) if is_folder || is_directory(folder) => {
+            dialog.set_initial_folder(Some(folder));
+        }
         file => dialog.set_initial_file(file),
     }
     let window = parent.root().and_downcast::<gtk::Window>();

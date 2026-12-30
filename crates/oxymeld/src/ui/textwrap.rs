@@ -21,7 +21,6 @@
 
 //! Python's `textwrap.fill`, with which Meld breaks the lines of commit messages.
 
-use crate::dirdiff::scan::strip;
 use pyre::{Flags, Regex};
 use std::sync::OnceLock;
 
@@ -111,7 +110,9 @@ pub fn fill(text: &str, width: usize) -> String {
     chunks.retain(|chunk| !chunk.is_empty());
     chunks.reverse();
 
-    let is_blank = |chunk: &str| strip(chunk).is_empty();
+    // What `str.strip` of Python removes
+    let is_space = |c: char| c.is_whitespace() || ('\x1c'..='\x1f').contains(&c);
+    let is_blank = |chunk: &str| chunk.chars().all(is_space);
     let mut lines: Vec<String> = Vec::new();
     while let Some(&first) = chunks.last() {
         if is_blank(first) && !lines.is_empty() {

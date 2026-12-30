@@ -59,6 +59,10 @@ name = "images"
 harness = false
 
 [[test]]
+name = "dialogs"
+harness = false
+
+[[test]]
 name = "dirdiff"
 harness = false
 

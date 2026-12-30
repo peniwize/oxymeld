@@ -21,53 +21,31 @@
 //! The comparison of images; a port of `meld/imagediff.py`.
 
 use crate::externalhelpers::open_files_external;
-use crate::melddoc::{ComparisonState, DocBase, DocImpl, MeldDoc, MeldDocExt};
-use crate::template::{self, guard, TemplateCallbacks};
-use crate::ui::gtkutil::attach_menu;
-use glib::subclass::InitializingObject;
-use gtk::gio::prelude::FileExt as _;
-use gtk::prelude::*;
+use crate::melddoc::{
+    CloseFuture, CloseResult, ComparisonState, DocBase, DocImpl, MeldDoc, MeldDocExt,
+};
+use crate::menuhelpers::menu;
+use crate::misc::guard;
+use crate::ui::gtkutil::popup_menu;
+use crate::ui::pathlabel::copy_path;
+use adw::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, gdk_pixbuf, gio, glib, CompositeTemplate};
+use gtk::{gdk, gdk_pixbuf, gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::misc::shorten_names;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/imagediff.ui")]
+    #[derive(Default)]
     pub struct ImageDiff {
-        #[template_child]
-        scroll_window0: TemplateChild<gtk::ScrolledWindow>,
-        #[template_child]
-        scroll_window1: TemplateChild<gtk::ScrolledWindow>,
-        #[template_child]
-        scroll_window2: TemplateChild<gtk::ScrolledWindow>,
-        #[template_child]
-        viewport0: TemplateChild<gtk::Viewport>,
-        #[template_child]
-        viewport1: TemplateChild<gtk::Viewport>,
-        #[template_child]
-        viewport2: TemplateChild<gtk::Viewport>,
-        #[template_child]
-        image_event_box0: TemplateChild<gtk::EventBox>,
-        #[template_child]
-        image_event_box1: TemplateChild<gtk::EventBox>,
-        #[template_child]
-        image_event_box2: TemplateChild<gtk::EventBox>,
-        #[template_child]
-        image_main0: TemplateChild<gtk::Image>,
-        #[template_child]
-        image_main1: TemplateChild<gtk::Image>,
-        #[template_child]
-        image_main2: TemplateChild<gtk::Image>,
+        /// What can have the focus in each pane; contains the image
+        pub panes: RefCell<Vec<gtk::Overlay>>,
         pub base: DocBase,
         pub files: RefCell<Vec<Option<gio::File>>>,
-        popup_menu: OnceCell<gtk::Menu>,
-        toolbar_actions: OnceCell<gtk::Widget>,
-        focus_pane: RefCell<Option<gtk::Widget>>,
+        /// The pane that had the focus last
+        focus_pane: Cell<Option<usize>>,
     }
 
     #[glib::object_subclass]
@@ -76,151 +54,152 @@ mod imp {
         type Type = super::ImageDiff;
         type ParentType = gtk::Box;
         type Interfaces = (MeldDoc,);
-
-        fn class_init(class: &mut Self::Class) {
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
     }
 
     impl ObjectImpl for ImageDiff {
         fn constructed(&self) {
             self.parent_constructed();
-            self.add_action("copy-full-path", |file| {
-                let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
-                // The clipboard is for text, so use the URI if the path is not valid UTF-8, which
-                // is an error in the original.
-                let path = file.path().and_then(|p| p.to_str().map(String::from));
-                clipboard.set_text(&path.unwrap_or_else(|| file.uri().into()));
-                clipboard.store();
+            self.obj().set_homogeneous(true);
+            self.obj().set_spacing(6);
+            self.add_action("copy-full-path", copy_path);
+            self.add_action("open-external", |_, file| {
+                open_files_external(std::slice::from_ref(file), 0);
             });
-            self.add_action("open-external", |file| {
-                open_files_external(std::slice::from_ref(file), 0)
-            });
-            self.add_action("open-folder", |file| {
+            self.add_action("open-folder", |_, file| {
                 if let Some(parent) = file.parent() {
                     open_files_external(&[parent], 0);
                 }
             });
-
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/imagediff-menus.ui");
-            if let Some(model) = builder.object::<gio::MenuModel>("imagediff-context-menu") {
-                let menu = gtk::Menu::from_model(&model);
-                attach_menu(&menu, &*self.obj());
-                let _ = self.popup_menu.set(menu);
-            }
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/imagediff-actions.ui");
-            if let Some(toolbar) = builder.object("view-toolbar") {
-                let _ = self.toolbar_actions.set(toolbar);
-            }
+            self.update_actions();
         }
     }
 
     impl WidgetImpl for ImageDiff {}
     impl BoxImpl for ImageDiff {}
 
-    impl TemplateCallbacks for ImageDiff {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_imageview_popup_menu" => {
-                    self.popup_menu.get()?.popup_at_pointer(None);
-                    return Some(true.to_value());
-                }
-                "on_imageview_button_press_event" => {
-                    let event: gdk::Event = args[1].get().ok()?;
-                    if event.button() == Some(3) {
-                        args[0].get::<gtk::Widget>().ok()?.grab_focus();
-                        self.popup_menu.get()?.popup_at_pointer(Some(&event));
-                        return Some(true.to_value());
-                    }
-                }
-                "on_imageview_focus_in_event" => {
-                    self.focus_pane.replace(args[0].get().ok());
-                    self.update_actions();
-                }
-                "on_imageview_focus_out_event" => self.update_actions(),
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
-
     impl DocImpl for ImageDiff {
         fn base(&self) -> Option<&DocBase> {
             Some(&self.base)
         }
 
-        fn toolbar_actions(&self) -> Option<gtk::Widget> {
-            self.toolbar_actions.get().cloned()
-        }
-
         fn focus_pane(&self) -> Option<gtk::Widget> {
-            self.focus_pane.borrow().clone()
+            let pane = self.focus_pane.get()?;
+            self.panes.borrow().get(pane).map(|p| p.clone().upcast())
         }
 
-        fn on_delete_event(&self) -> gtk::ResponseType {
-            let obj = self.obj();
-            obj.set_state(ComparisonState::Closing);
-            obj.emit_closed(0);
-            gtk::ResponseType::Ok
+        fn on_delete_event(&self) -> CloseFuture {
+            let obj = self.obj().clone();
+            Box::pin(async move {
+                obj.set_state(ComparisonState::Closing);
+                obj.emit_closed(0);
+                CloseResult::Closed
+            })
         }
     }
 
     impl ImageDiff {
         /// Add an action for the file in the pane that has the focus.
-        fn add_action(&self, name: &str, f: fn(&gio::File)) {
+        fn add_action(&self, name: &str, f: fn(&super::ImageDiff, &gio::File)) {
             let action = gio::SimpleAction::new(name, None);
             let weak = self.obj().downgrade();
             action.connect_activate(move |_, _| {
-                let file = weak.upgrade().and_then(|obj| obj.imp().focused_file());
-                if let Some(file) = file {
-                    guard(|| f(&file));
+                let Some(obj) = weak.upgrade() else { return };
+                if let Some(file) = obj.imp().focused_file() {
+                    guard(|| f(&obj, &file));
                 }
             });
             self.base.view_action_group.add_action(&action);
         }
 
-        fn event_boxes(&self) -> [&gtk::EventBox; 3] {
-            [&self.image_event_box0, &self.image_event_box1, &self.image_event_box2]
-        }
-
-        fn images(&self) -> [&gtk::Image; 3] {
-            [&self.image_main0, &self.image_main1, &self.image_main2]
-        }
-
         fn focused_file(&self) -> Option<gio::File> {
-            let boxes = self.event_boxes();
-            let pane = boxes[..self.base.num_panes.get()].iter().position(|b| b.is_focus())?;
-            self.files.borrow().get(pane)?.clone()
+            self.files.borrow().get(self.focus_pane.get()?)?.clone()
         }
 
         fn update_actions(&self) {
-            let has_pane = self.focus_pane.borrow().is_some();
-            self.base.set_action_enabled("open-external", has_pane);
+            let has_file = self.focused_file().is_some();
+            for action in ["copy-full-path", "open-external", "open-folder"] {
+                self.base.set_action_enabled(action, has_file);
+            }
+        }
+
+        fn show_popup_menu(pane: &gtk::Overlay, place: (f64, f64)) {
+            let model = menu(&[
+                (tr("Open Containing Folder"), "view.open-folder"),
+                (tr("Copy Full Path"), "view.copy-full-path"),
+            ]);
+            popup_menu(pane, &model, place);
+        }
+
+        fn create_pane(&self, index: usize) -> gtk::Overlay {
+            // Unlike most widgets with a child, an overlay can have the focus itself.
+            let pane = gtk::Overlay::builder().focusable(true).css_classes(["meld-image"]).build();
+            let focus = gtk::EventControllerFocus::new();
+            let weak = self.obj().downgrade();
+            focus.connect_enter(move |_| {
+                if let Some(obj) = weak.upgrade() {
+                    obj.imp().focus_pane.set(Some(index));
+                    obj.imp().update_actions();
+                }
+            });
+            pane.add_controller(focus);
+
+            // 0 for all buttons
+            let click = gtk::GestureClick::builder().button(0).build();
+            click.connect_pressed(move |click, _, x, y| {
+                let pane = click.widget().and_downcast::<gtk::Overlay>();
+                let Some(pane) = pane else { return };
+                pane.grab_focus();
+                if click.current_event().is_some_and(|e| e.triggers_context_menu()) {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                    guard(|| Self::show_popup_menu(&pane, (x, y)));
+                }
+            });
+            pane.add_controller(click);
+
+            let keys = gtk::EventControllerKey::new();
+            keys.connect_key_pressed(move |keys, key, _, modifiers| {
+                let is_shift = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+                let is_menu = key == gdk::Key::Menu || key == gdk::Key::F10 && is_shift;
+                let pane = keys.widget().and_downcast::<gtk::Overlay>();
+                let (Some(pane), true) = (pane, is_menu) else {
+                    return glib::Propagation::Proceed;
+                };
+                guard(|| Self::show_popup_menu(&pane, (6.0, 6.0)));
+                glib::Propagation::Stop
+            });
+            pane.add_controller(keys);
+            pane
         }
 
         pub fn set_num_panes(&self, n: usize) {
-            if n == self.base.num_panes.get() || !(1..=3).contains(&n) {
-                return;
-            }
-            let windows = [&self.scroll_window0, &self.scroll_window1, &self.scroll_window2];
-            let viewports = [&self.viewport0, &self.viewport1, &self.viewport2];
-            for i in 0..3 {
-                self.images()[i].set_visible(i < n);
-                self.event_boxes()[i].set_visible(i < n);
-                windows[i].set_visible(i < n);
-                viewports[i].set_visible(i < n);
+            for index in 0..n {
+                let pane = self.create_pane(index);
+                pane.set_child(Some(&no_image()));
+                self.obj().append(&gtk::ScrolledWindow::builder().child(&pane).build());
+                self.panes.borrow_mut().push(pane);
             }
             self.base.num_panes.set(n);
         }
 
         pub fn load(&self, pane: usize, file: &gio::File) {
-            self.images()[pane].set_from_file(file.path());
+            let image = match gdk::Texture::from_file(file) {
+                Ok(texture) => gtk::Picture::builder()
+                    .paintable(&texture)
+                    .content_fit(gtk::ContentFit::ScaleDown)
+                    .can_shrink(false)
+                    .build()
+                    .upcast(),
+                Err(error) => {
+                    glib::g_warning!("oxymeld", "Cannot show {}: {error}", file.parse_name());
+                    no_image()
+                }
+            };
+            self.panes.borrow()[pane].set_child(Some(&image));
+        }
+
+        pub fn set_files(&self, files: &[Option<gio::File>]) {
+            self.files.replace(files.to_vec());
+            self.update_actions();
         }
     }
 }
@@ -229,7 +208,16 @@ glib::wrapper! {
     /// Two or three way comparison of image files
     pub struct ImageDiff(ObjectSubclass<imp::ImageDiff>)
         @extends gtk::Box, gtk::Widget,
-        @implements MeldDoc, gtk::Buildable, gtk::Orientable;
+        @implements MeldDoc, gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::Orientable;
+}
+
+/// Shown in place of an image that is missing or cannot be read
+fn no_image() -> gtk::Widget {
+    let image = gtk::Image::from_icon_name("image-missing-symbolic");
+    image.set_pixel_size(48);
+    image.add_css_class("dim-label");
+    image.upcast()
 }
 
 impl ImageDiff {
@@ -250,7 +238,7 @@ impl ImageDiff {
                 imp.load(pane, file);
             }
         }
-        imp.files.replace(files.to_vec());
+        imp.set_files(files);
         self.recompute_label();
     }
 

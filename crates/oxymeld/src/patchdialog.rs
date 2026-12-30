@@ -22,133 +22,158 @@
 use crate::filediff::FileDiff;
 use crate::fileio;
 use crate::iohelpers::prompt_save_filename;
-use crate::misc::error_dialog;
-use crate::settings::meld_settings;
-use crate::sourceview::language_from_mime_type;
-use crate::template::{self, TemplateCallbacks};
-use crate::ui::gtkutil::override_font;
+use crate::misc::{error_dialog, guard, spawn};
+use crate::sourceview::{follow_style_scheme, language_from_mime_type};
+use crate::style::EDITOR_CLASS;
+use adw::prelude::*;
+use adw::subclass::prelude::*;
 use glib::markup_escape_text;
-use glib::subclass::InitializingObject;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gio, glib, CompositeTemplate, ResponseType};
+use gtk::{gio, glib, Orientation};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::unifieddiff::{patch_lines, unified_diff};
 use sourceview5::prelude::BufferExt as _;
-use std::cell::RefCell;
-
-const COPY: ResponseType = ResponseType::Other(1);
+use std::cell::{OnceCell, RefCell};
 
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/patch-dialog.ui")]
+    #[derive(Default)]
     pub struct PatchDialog {
-        #[template_child]
-        pub left_radiobutton: TemplateChild<gtk::RadioButton>,
-        #[template_child]
-        pub reverse_checkbutton: TemplateChild<gtk::CheckButton>,
-        #[template_child]
-        pub right_radiobutton: TemplateChild<gtk::RadioButton>,
-        #[template_child]
-        pub side_selection_box: TemplateChild<gtk::Box>,
-        #[template_child]
-        pub side_selection_label: TemplateChild<gtk::Label>,
-        #[template_child]
-        pub textview: TemplateChild<sourceview5::View>,
+        pub sides: gtk::Box,
+        right: gtk::CheckButton,
+        reverse: gtk::CheckButton,
+        pub buffer: OnceCell<sourceview5::Buffer>,
         /// Texts and names of the panes
         pub panes: RefCell<Vec<(Vec<String>, String)>>,
-        settings_handler: RefCell<Option<glib::SignalHandlerId>>,
+        pub parent: glib::WeakRef<FileDiff>,
     }
 
     #[glib::object_subclass]
     impl ObjectSubclass for PatchDialog {
         const NAME: &'static str = "PatchDialog";
         type Type = super::PatchDialog;
-        type ParentType = gtk::Dialog;
-
-        fn class_init(class: &mut Self::Class) {
-            sourceview5::View::ensure_type();
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
+        type ParentType = adw::Dialog;
     }
 
     impl ObjectImpl for PatchDialog {
         fn constructed(&self) {
             self.parent_constructed();
-            let buffer = sourceview5::Buffer::new(None::<&gtk::TextTagTable>);
+            let obj = self.obj();
+            obj.set_title(&tr("Format as Patch"));
+            obj.set_content_width(800);
+            obj.set_content_height(600);
+
+            let label = gtk::Label::new(Some(&tr("Use differences between:")));
+            let left = gtk::CheckButton::with_mnemonic(&tr("Left and middle panes"));
+            left.set_active(true);
+            self.right.set_label(Some(&tr("Middle and right panes")));
+            self.right.set_group(Some(&left));
+            self.reverse.set_label(Some(&tr("_Reverse patch direction")));
+            self.reverse.set_use_underline(true);
+            self.reverse.set_halign(gtk::Align::Start);
+            for button in [&self.right, &self.reverse] {
+                let weak = obj.downgrade();
+                button.connect_toggled(move |_| {
+                    if let Some(dialog) = weak.upgrade() {
+                        dialog.imp().update_patch();
+                    }
+                });
+            }
+            self.sides.set_spacing(12);
+            self.sides.append(&label);
+            self.sides.append(&left);
+            self.sides.append(&self.right);
+
+            let buffer = sourceview5::Buffer::new(None);
             buffer.set_language(language_from_mime_type("text/x-diff").as_ref());
             buffer.set_highlight_syntax(true);
-            self.textview.set_buffer(Some(&buffer));
-            self.textview.set_editable(false);
-            let settings = meld_settings();
-            override_font(&*self.textview, &settings.font());
-            let view = self.textview.downgrade();
-            let handler = settings.connect_changed(move |settings, key| {
-                if let Some(view) = view.upgrade().filter(|_| key == "font") {
-                    override_font(&view, &settings.font());
-                }
-            });
-            self.settings_handler.replace(Some(handler));
-        }
+            follow_style_scheme(&buffer);
+            let view = sourceview5::View::with_buffer(&buffer);
+            view.set_editable(false);
+            view.set_accepts_tab(false);
+            view.add_css_class(EDITOR_CLASS);
+            let _ = self.buffer.set(buffer);
+            let scrolled =
+                gtk::ScrolledWindow::builder().child(&view).vexpand(true).has_frame(true).build();
 
-        fn dispose(&self) {
-            if let Some(handler) = self.settings_handler.take() {
-                meld_settings().disconnect(handler);
-            }
+            let content = gtk::Box::builder()
+                .orientation(Orientation::Vertical)
+                .spacing(6)
+                .margin_top(6)
+                .margin_bottom(12)
+                .margin_start(12)
+                .margin_end(12)
+                .build();
+            content.append(&self.sides);
+            content.append(&self.reverse);
+            content.append(&scrolled);
+
+            let copy = self.button(&tr("Copy to Clipboard"), |dialog| {
+                dialog.clipboard().set_text(&dialog.imp().patch());
+                dialog.close();
+            });
+            let cancel = self.button(&tr("_Cancel"), |dialog| {
+                dialog.close();
+            });
+            let save = self.button(&tr("Save Patch"), |dialog| {
+                let dialog = dialog.clone();
+                spawn(async move { dialog.save().await });
+            });
+            save.add_css_class("suggested-action");
+            let header = adw::HeaderBar::builder()
+                .show_start_title_buttons(false)
+                .show_end_title_buttons(false)
+                .build();
+            header.pack_start(&cancel);
+            header.pack_end(&save);
+            header.pack_end(&copy);
+            let toolbar_view = adw::ToolbarView::builder().content(&content).build();
+            toolbar_view.add_top_bar(&header);
+            obj.set_child(Some(&toolbar_view));
+            obj.set_focus(Some(&save));
         }
     }
 
     impl WidgetImpl for PatchDialog {}
-    impl WindowImpl for PatchDialog {}
-    impl DialogImpl for PatchDialog {}
+    impl AdwDialogImpl for PatchDialog {}
 
     impl PatchDialog {
+        fn button(&self, label: &str, clicked: fn(&super::PatchDialog)) -> gtk::Button {
+            let button = gtk::Button::with_mnemonic(label);
+            let weak = self.obj().downgrade();
+            button.connect_clicked(move |_| {
+                if let Some(dialog) = weak.upgrade() {
+                    guard(|| clicked(&dialog));
+                }
+            });
+            button
+        }
+
         pub fn update_patch(&self) {
-            let first = if self.right_radiobutton.is_active() { 1 } else { 0 };
-            let (from, to) = if self.reverse_checkbutton.is_active() {
-                (first + 1, first)
-            } else {
-                (first, first + 1)
-            };
+            let first = if self.right.is_active() { 1 } else { 0 };
+            let (from, to) =
+                if self.reverse.is_active() { (first + 1, first) } else { (first, first + 1) };
             let panes = self.panes.borrow();
             let (Some(from), Some(to)) = (panes.get(from), panes.get(to)) else { return };
-            let lines = |pane: &(Vec<String>, String)| -> Vec<String> { pane.0.clone() };
-            let (a, b) = (lines(from), lines(to));
-            let [a, b] = [&a, &b].map(|t| t.iter().map(|l| &l[..]).collect::<Vec<_>>());
-            let text = unified_diff(&a, &b, &from.1, &to.1);
-            if let Some(buffer) = self.textview.buffer() {
-                buffer.set_text(&text);
+            let [a, b] = [from, to].map(|p| p.0.iter().map(|l| &l[..]).collect::<Vec<_>>());
+            if let Some(buffer) = self.buffer.get() {
+                buffer.set_text(&unified_diff(&a, &b, &from.1, &to.1));
             }
         }
-    }
 
-    impl TemplateCallbacks for PatchDialog {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_buffer_selection_changed" => {
-                    // Emitted for both buttons
-                    if args[0].get::<gtk::RadioButton>().is_ok_and(|b| b.is_active()) {
-                        self.update_patch();
-                    }
-                }
-                "on_reverse_checkbutton_toggled" => self.update_patch(),
-                _ => unreachable!("handler {handler}"),
-            }
-            None
+        pub fn patch(&self) -> glib::GString {
+            let Some(buffer) = self.buffer.get() else { return glib::GString::new() };
+            let (start, end) = buffer.bounds();
+            buffer.text(&start, &end, false)
         }
     }
 }
 
 glib::wrapper! {
     pub struct PatchDialog(ObjectSubclass<imp::PatchDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Widget,
-        @implements gtk::Buildable;
+        @extends adw::Dialog, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::ShortcutManager;
 }
 
 /// Remove the folder that all names have in common.
@@ -167,7 +192,7 @@ fn remove_common_folder(names: &mut [String]) {
 fn save_patch(buffer: &sourceview5::Buffer, file: &gio::File) {
     let source = sourceview5::File::new();
     let saver = sourceview5::FileSaver::with_target(buffer, &source, file);
-    let name = gio::prelude::FileExt::parse_name(file);
+    let name = file.parse_name();
     let used = (buffer.clone(), source);
     fileio::save(&saver, move |_, result| {
         // The saver does nothing if one of these is gone, but does not keep them itself.
@@ -185,48 +210,41 @@ fn save_patch(buffer: &sourceview5::Buffer, file: &gio::File) {
 impl PatchDialog {
     pub fn new(doc: &FileDiff) -> Self {
         let dialog: Self = glib::Object::new();
-        dialog.set_transient_for(doc.toplevel().and_downcast_ref::<gtk::Window>());
         let imp = dialog.imp();
-        if doc.num_panes() < 3 {
-            imp.side_selection_label.hide();
-            imp.side_selection_box.hide();
-        }
+        imp.parent.set(Some(doc));
+        imp.sides.set_visible(doc.num_panes() > 2);
         // An unused pane has a name, too.
         let mut names: Vec<String> = (0..3).map(|p| doc.buffer(p).data().label()).collect();
         remove_common_folder(&mut names);
         let panes = names.into_iter().enumerate().map(|(pane, name)| {
             let buffer = doc.buffer(pane);
             let (start, end) = buffer.bounds();
-            let text = buffer.text(&start, &end, false).unwrap_or_default();
-            (patch_lines(&text), name)
+            (patch_lines(&buffer.text(&start, &end, false)), name)
         });
         imp.panes.replace(panes.collect());
+        imp.update_patch();
         dialog
     }
 
-    /// Show the dialog, and copy or save the patch if the user wants that.
-    pub fn run(&self) {
-        self.imp().update_patch();
-        let response = DialogExt::run(self);
-        let buffer = self.imp().textview.buffer().and_downcast::<sourceview5::Buffer>();
-        if let Some(buffer) = buffer {
-            if response == COPY {
-                let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
-                let (start, end) = buffer.bounds();
-                clipboard.set_text(&buffer.text(&start, &end, false).unwrap_or_default());
-                clipboard.store();
-            } else if let ResponseType::Other(_) = response {
-                match prompt_save_filename(&tr("Save Patch"), None) {
-                    Ok(Some(file)) => save_patch(&buffer, &file),
-                    Ok(None) => {}
-                    Err(error) => {
-                        error_dialog(&tr("Saving failed"), &markup_escape_text(error.message()));
-                    }
+    /// Show the dialog, in which the user can copy or save the patch.
+    pub fn show(&self) {
+        self.present(self.imp().parent.upgrade().as_ref());
+    }
+
+    /// Ask for a file, save the patch to it, and close the dialog.
+    async fn save(&self) {
+        match prompt_save_filename(&tr("Save Patch"), self).await {
+            Ok(Some(file)) => {
+                if let Some(buffer) = self.imp().buffer.get() {
+                    save_patch(buffer, &file);
                 }
+                self.close();
+            }
+            Ok(None) => {}
+            Err(error) => {
+                error_dialog(&tr("Saving failed"), &markup_escape_text(error.message()));
             }
         }
-        // Nothing uses the dialog after this.
-        unsafe { self.destroy() };
     }
 }
 

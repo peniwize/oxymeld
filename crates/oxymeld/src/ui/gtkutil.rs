@@ -68,11 +68,17 @@ pub fn popup_menu(
     menu.popup();
 }
 
-/// Let the user drop files on a widget, before any of its children gets them.
+/// Let the user drop files on a widget, before any of its children gets them, except for those
+/// that accept files in the same way.
 pub fn accept_files(widget: &impl IsA<gtk::Widget>, dropped: impl Fn(Vec<gio::File>) + 'static) {
     let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    target.set_name(Some(FILE_TARGET));
     target.set_propagation_phase(gtk::PropagationPhase::Capture);
-    target.connect_drop(move |_, value, _, _| {
+    target.connect_drop(move |target, value, x, y| {
+        if let Some((inner, x, y)) = target.widget().and_then(|w| inner_file_target(&w, x, y)) {
+            let value = glib::BoxedValue(value.clone());
+            return inner.emit_by_name::<bool>("drop", &[&value, &x, &y]);
+        }
         let files = value.get::<gdk::FileList>().map(|l| l.files()).unwrap_or_default();
         let has_files = !files.is_empty();
         if has_files {
@@ -81,6 +87,28 @@ pub fn accept_files(widget: &impl IsA<gtk::Widget>, dropped: impl Fn(Vec<gio::Fi
         has_files
     });
     widget.add_controller(target);
+}
+
+const FILE_TARGET: &str = "meld-files";
+
+/// Where to drop files at a place in a widget, if one of its children accepts them.
+///
+/// GTK gives them to the outer widget, and only to that one.
+fn inner_file_target(widget: &gtk::Widget, x: f64, y: f64) -> Option<(gtk::DropTarget, f64, f64)> {
+    let picked = widget.pick(x, y, gtk::PickFlags::DEFAULT)?;
+    let mut inner = Some(picked).filter(|w| w != widget);
+    while let Some(child) = inner {
+        let controllers = child.observe_controllers();
+        let targets = controllers.iter::<glib::Object>().flatten();
+        let mut targets = targets.filter_map(|c| c.downcast::<gtk::DropTarget>().ok());
+        if let Some(target) = targets.find(|t| t.name().as_deref() == Some(FILE_TARGET)) {
+            let point = graphene::Point::new(x as f32, y as f32);
+            let point = widget.compute_point(&child, &point)?;
+            return Some((target, point.x().into(), point.y().into()));
+        }
+        inner = child.parent().filter(|p| p != widget);
+    }
+    None
 }
 
 /// The place in the text nearest to a point.  Unlike the function of the bindings, this one gives
