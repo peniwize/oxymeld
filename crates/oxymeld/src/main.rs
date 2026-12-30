@@ -21,7 +21,7 @@
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
-use oxymeld::{app::MeldApp, conf, settings, style, vcview};
+use oxymeld::{app::MeldApp, conf, platform, settings, style, vcview};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -42,13 +42,12 @@ fn main() -> ExitCode {
     take_screenshot_if_wanted();
     let app = MeldApp::default();
     let weak = app.downgrade();
-    glib::unix_signal_add_local(2, move || {
+    platform::on_interrupt(move || {
         if let Some(app) = weak.upgrade() {
             app.quit();
         }
-        glib::ControlFlow::Continue
     });
-    let status = app.run_with_command_line();
+    let status = platform::run_application(&app);
     vcview::delete_temp_files();
     ExitCode::from(status as u8)
 }

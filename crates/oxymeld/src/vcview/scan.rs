@@ -21,12 +21,12 @@
 
 use oxymeld_core::fileops::strerror;
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::bytes;
 use oxymeld_vc::ospath::{abspath, dirname, isdir};
 use oxymeld_vc::{get_vcs, Entry, Plugin, State, Vc, VcError};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -212,7 +212,7 @@ impl Scan {
         entries.retain(|entry| self.filters.iter().any(|filter| filter(entry)));
         entries.sort_unstable_by(|a, b| {
             let key = |e: &Entry| !e.isdir;
-            let path = |e: &Entry| e.path.as_os_str().as_bytes().to_owned();
+            let path = |e: &Entry| bytes(e.path.as_os_str()).to_owned();
             (key(a), &a.name).cmp(&(key(b), &b.name)).then_with(|| path(a).cmp(&path(b)))
         });
         entries

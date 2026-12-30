@@ -250,7 +250,7 @@ pub fn make_custom_editor_command(
 /// Start a program and do not wait for it.
 fn launch(command: &[OsString]) -> Result<(), String> {
     let Some((program, args)) = command.split_first() else { return Ok(()) };
-    let child = Command::new(program).args(args).spawn().map_err(|error| {
+    let mut child = Command::new(program).args(args).spawn().map_err(|error| {
         // The texts of Python
         let text = error.to_string();
         let message = text.split(" (os error").next().unwrap_or(&text);
@@ -258,7 +258,7 @@ fn launch(command: &[OsString]) -> Result<(), String> {
         format!("{number}{message}: {}", repr(&to_text(program)))
     })?;
     // Without this, a zombie process remains when the program ends.
-    glib::child_watch_add_local(glib::Pid(child.id() as _), |_, _| {});
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 

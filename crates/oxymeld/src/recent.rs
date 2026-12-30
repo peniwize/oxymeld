@@ -22,15 +22,14 @@
 //! that names its files, and that is what GTK is told about.
 
 use crate::melddoc::DocImpl;
-use glib::translate::*;
 use gtk::prelude::*;
 use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::misc::shorten_names;
+use oxymeld_core::platform::{create_private, is_in_memory};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -138,9 +137,8 @@ impl RecentFiles {
         let display_name = if uris.len() > 1 {
             shorten_names(&names).join(" : ")
         } else {
-            let home = std::env::var("HOME")
-                .unwrap_or_else(|_| glib::home_dir().to_string_lossy().into_owned());
-            let home = home.trim_end_matches('/');
+            let home = glib::home_dir().to_string_lossy().into_owned();
+            let home = home.trim_end_matches(std::path::is_separator);
             let path = match names[0].strip_prefix(home) {
                 Some(rest) => format!("~{rest}"),
                 None => names[0].clone(),
@@ -174,8 +172,7 @@ impl RecentFiles {
         loop {
             let name = glib::uuid_string_random().replace('-', "");
             let path = self.dir.join(format!("recent-{}{SUFFIX}", &name[..8]));
-            let mut options = std::fs::OpenOptions::new();
-            let mut file = match options.write(true).create_new(true).mode(0o600).open(&path) {
+            let mut file = match create_private(&path) {
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 other => other?,
             };
@@ -262,16 +259,7 @@ fn parse(text: &str) -> Option<(RecentType, Vec<String>)> {
 }
 
 fn is_on_tmpfs(file: &gio::File) -> bool {
-    let Some(path) = file.path() else { return false };
-    unsafe {
-        let mount = gio::ffi::g_unix_mount_for(path.to_glib_none().0, std::ptr::null_mut());
-        if mount.is_null() {
-            return false;
-        }
-        let kind: Option<String> = from_glib_none(gio::ffi::g_unix_mount_get_fs_type(mount));
-        gio::ffi::g_unix_mount_free(mount);
-        kind.is_some_and(|k| k == "tmpfs")
-    }
+    file.path().is_some_and(|path| is_in_memory(&path))
 }
 
 #[cfg(test)]

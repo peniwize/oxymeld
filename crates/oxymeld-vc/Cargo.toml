@@ -11,4 +11,3 @@ publish = false
 oxymeld-core = { path = "../oxymeld-core" }
 # Only for the display names of files, which must equal those of GIO.
 glib = "0.18"
-libc = "0.2"

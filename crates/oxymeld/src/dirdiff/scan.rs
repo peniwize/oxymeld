@@ -23,14 +23,13 @@
 use super::compare::{row_info, Comparer, Item, Known, RowInfo};
 use gtk::glib;
 use oxymeld_core::fileops::strerror;
+use oxymeld_core::platform::{bytes, error_codes, file_id, FileId};
 use oxymeld_vc::ospath::join;
 use oxymeld_vc::State;
 use pyre::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -171,7 +170,7 @@ pub enum Message {
 /// uses for them.
 fn printable(name: &OsStr) -> String {
     let mut out = String::new();
-    for chunk in name.as_bytes().utf8_chunks() {
+    for chunk in bytes(name).utf8_chunks() {
         out.push_str(chunk.valid());
         for &byte in chunk.invalid() {
             let code = 0xDC00 + u32::from(byte);
@@ -184,7 +183,7 @@ fn printable(name: &OsStr) -> String {
 /// One character for each byte that is not valid, as Python has it when matching a filter.
 pub(super) fn text_for_filter(name: &OsStr) -> String {
     let mut out = String::new();
-    for chunk in name.as_bytes().utf8_chunks() {
+    for chunk in bytes(name).utf8_chunks() {
         out.push_str(chunk.valid());
         out.extend(chunk.invalid().iter().map(|_| char::REPLACEMENT_CHARACTER));
     }
@@ -198,7 +197,7 @@ fn list(folder: &OsStr) -> io::Result<Vec<OsString>> {
 
 struct Scanner<'a> {
     scan: Scan,
-    followed: HashSet<(u64, u64)>,
+    followed: HashSet<FileId>,
     problems: Problems,
     cancelled: &'a AtomicBool,
 }
@@ -227,7 +226,7 @@ impl Scan {
                 }
                 continue;
             }
-            let relative = folders[0].as_bytes().get(prefix..).unwrap_or_default();
+            let relative = bytes(&folders[0]).get(prefix..).unwrap_or_default();
             if !send(Message::Folder(String::from_utf8_lossy(relative).into_owned())) {
                 return;
             }
@@ -293,15 +292,17 @@ impl Scanner<'_> {
                 let metadata = if !is_link {
                     metadata
                 } else {
-                    let id = (metadata.dev(), metadata.ino());
-                    if self.scan.ignore_symlinks || !self.followed.insert(id) {
+                    let is_new = |id| self.followed.insert(id);
+                    if self.scan.ignore_symlinks
+                        || !file_id(std::path::Path::new(&path), &metadata).is_ok_and(is_new)
+                    {
                         continue;
                     }
                     match std::fs::metadata(&path) {
                         Ok(target) => target,
                         Err(error) => {
                             let reason = match error.raw_os_error() {
-                                Some(libc::ENOENT) => ": Dangling symlink".to_owned(),
+                                Some(error_codes::NOT_FOUND) => ": Dangling symlink".to_owned(),
                                 _ => strerror(&error),
                             };
                             errors.push((pane, format!("{name}{reason}")));

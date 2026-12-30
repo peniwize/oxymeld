@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
+//! What depends on the operating system and needs GLib.  The rest is in `oxymeld_core::platform`.
+
+use gtk::prelude::*;
+use gtk::{gio, glib};
+
+/// Call the function when the user ends the program with Ctrl+C in the terminal.
+///
+/// On Windows the program ends at once.
+pub fn on_interrupt(mut f: impl FnMut() + 'static) {
+    #[cfg(unix)]
+    glib::unix_signal_add_local(2, move || {
+        f();
+        glib::ControlFlow::Continue
+    });
+    #[cfg(windows)]
+    let _ = &mut f;
+}
+
+/// Run an application with the arguments of the program, also those that are not UTF-8, which `run`
+/// of the bindings cannot handle.
+pub fn run_application(app: &impl IsA<gio::Application>) -> i32 {
+    use glib::translate::ToGlibPtr;
+    use oxymeld_core::platform::bytes;
+    use std::ffi::CString;
+    // On Windows GLib gets them from the system itself.
+    let arguments: Vec<_> = std::env::args_os()
+        .map(|a| CString::new(bytes(&a)).expect("arguments cannot contain a zero"))
+        .collect();
+    let mut pointers: Vec<_> = arguments.iter().map(|a| a.as_ptr().cast_mut()).collect();
+    let count = pointers.len() as i32;
+    pointers.push(std::ptr::null_mut());
+    let app: &gio::Application = app.upcast_ref();
+    // SAFETY: GLib copies the list and does not change the texts.
+    unsafe { gio::ffi::g_application_run(app.to_glib_none().0, count, pointers.as_mut_ptr()) }
+}

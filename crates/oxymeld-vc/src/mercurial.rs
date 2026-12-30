@@ -22,8 +22,9 @@
 //! Mercurial
 
 use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+use oxymeld_core::platform::from_bytes;
 
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, split_records, Core, Plugin, Result, Runner, State, Vc, VcError};
@@ -113,7 +114,7 @@ impl Vc for Mercurial {
             };
             // Python bug: spaces at either end of a name are removed, and "../" is kept, so such
             // files are never found.
-            let path = self.0.absolute(OsStr::from_bytes(name));
+            let path = self.0.absolute(&from_bytes(name));
             self.0.set_state(path, state);
         }
         Ok(())

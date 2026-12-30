@@ -22,9 +22,9 @@
 use crate::melddoc::{DiffOptions, Meta};
 use gtk::gio;
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::set_read_only;
 use oxymeld_vc::ospath::basename;
 use oxymeld_vc::{Conflict, State, Vc, VcError};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -99,7 +99,7 @@ pub(super) fn get_versions(vc: &dyn Vc, path: &Path, order: Order) -> Result<Ver
 
 /// Let nobody edit a temporary file, and delete it at the end.
 fn protect(file: &Path) {
-    let _ = std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o444));
+    let _ = set_read_only(file);
     temp_files().push(file.to_owned());
 }
 

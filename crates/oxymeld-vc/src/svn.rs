@@ -22,10 +22,10 @@
 //! Subversion
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::{bytes, from_bytes};
 
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, Conflict, Core, Plugin, Result, Runner, State, Vc, VcError};
@@ -69,7 +69,7 @@ pub(crate) fn is_supported(path: &Path) -> bool {
 ///
 /// Python bug: commands for such files (e.g. `icon@2x.png`) fail.
 fn peg_safe(mut path: OsString) -> OsString {
-    if path.as_bytes().contains(&b'@') {
+    if bytes(&path).contains(&b'@') {
         path.push("@");
     }
     path
@@ -192,7 +192,7 @@ fn parse_status(xml: &[u8]) -> Vec<Status> {
 /// lower and the higher revision can be confused.
 fn revision_files(path: &OsStr, infix: &str) -> Vec<PathBuf> {
     let (folder, name) = ospath::split(path);
-    let mut prefix = name.into_vec();
+    let mut prefix = bytes(&name).to_vec();
     prefix.extend_from_slice(infix.as_bytes());
     prefix.extend_from_slice(b".r");
     let mut found: Vec<(u64, OsString)> = std::fs::read_dir(&folder)
@@ -201,7 +201,7 @@ fn revision_files(path: &OsStr, infix: &str) -> Vec<PathBuf> {
         .flatten()
         .filter_map(|item| {
             let name = item.file_name();
-            let rest = name.as_bytes().strip_prefix(&prefix[..])?;
+            let rest = bytes(&name).strip_prefix(&prefix[..])?;
             let digits = rest.iter().take_while(|c| c.is_ascii_digit()).count();
             let revision = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
             Some((revision, name))
@@ -321,7 +321,7 @@ impl Vc for Subversion {
 
         self.0.forget(&self.0.absolute(path));
         for status in parse_status(&output) {
-            let path = self.0.absolute(&OsString::from_vec(status.path));
+            let path = self.0.absolute(&from_bytes(status.path));
             let label = status.revision.map_or(String::new(), |revision| {
                 revision_label.replace("%s", &String::from_utf8_lossy(&revision))
             });

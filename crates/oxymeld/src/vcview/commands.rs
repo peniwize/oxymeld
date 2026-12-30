@@ -28,12 +28,12 @@ use gtk::pango;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use oxymeld_core::fileops::strerror;
+use oxymeld_core::platform::{exit_number, hide_console, terminate};
 use oxymeld_core::task::{pause, Step};
 use oxymeld_vc::ospath::{isdir, relpath};
 use oxymeld_vc::VcError;
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -165,11 +165,6 @@ fn read_in_thread(
     Ok(())
 }
 
-/// Python's `Popen.returncode`
-fn status_number(status: ExitStatus) -> i32 {
-    status.code().unwrap_or_else(|| -status.signal().unwrap_or(0))
-}
-
 /// A command that is running.
 struct Process {
     child: Child,
@@ -182,7 +177,7 @@ struct Process {
 impl Process {
     fn start(words: &[OsString], folder: &Path) -> io::Result<Self> {
         let (program, args) = words.split_first().ok_or(io::ErrorKind::InvalidInput)?;
-        let mut child = Command::new(program)
+        let mut child = hide_console(&mut Command::new(program))
             .args(args)
             .current_dir(folder)
             .stdin(Stdio::piped())
@@ -210,7 +205,7 @@ impl Process {
 
     /// Wait for a short time.  Returns what has been printed as errors, and the exit status at
     /// the end.
-    fn step(&mut self, limit: Duration) -> io::Result<(String, Option<ExitStatus>)> {
+    fn step(&mut self, limit: Duration) -> io::Result<(String, Option<i32>)> {
         let mut text = String::new();
         let mut is_closed = false;
         let mut wait = limit;
@@ -236,7 +231,7 @@ impl Process {
         match self.exited {
             Some((status, since)) if is_closed || since.elapsed() > GRACE => {
                 text += &self.errors.decode(&[], true);
-                Ok((text, Some(status)))
+                Ok((text, Some(exit_number(status))))
             }
             None if is_closed => {
                 // It has closed its output, but goes on.
@@ -316,9 +311,8 @@ impl Task {
         let Some(process) = &mut self.process else { return false };
         let (mut errors, status) = match process.step(limit) {
             Ok(result) => result,
-            Err(error) => (format!("{error}\n"), Some(ExitStatus::from_raw(1 << 8))),
+            Err(error) => (format!("{error}\n"), Some(1)),
         };
-        let status = status.map(status_number);
         if let Some(number @ (..=-1 | 1..)) = status {
             errors += &format!("Exit code: {number}\n");
         }
@@ -346,8 +340,7 @@ impl Task {
 impl Drop for Task {
     fn drop(&mut self) {
         let Some(Process { mut child, .. }) = self.process.take() else { return };
-        // SAFETY: the process has not been waited for, so that the number still belongs to it.
-        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) };
+        terminate(&mut child);
         let program = self.words.first().map(|p| p.to_string_lossy().into_owned());
         let program = program.unwrap_or_default();
         self.write(|console| console.error(&format!("killing '{program}'\n")));
@@ -356,7 +349,7 @@ impl Drop for Task {
         glib::timeout_add_local(Duration::from_millis(10), move || {
             let Ok(status) = child.try_wait() else { return glib::ControlFlow::Break };
             let Some(status) = status else { return glib::ControlFlow::Continue };
-            let text = format!("killed (status was '{}')\n", status_number(status));
+            let text = format!("killed (status was '{}')\n", exit_number(status));
             if let Some(console) = view.upgrade().as_ref().and_then(|v| v.imp().console.get()) {
                 console.error(&text);
             }

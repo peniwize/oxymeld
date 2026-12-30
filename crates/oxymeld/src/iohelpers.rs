@@ -23,6 +23,7 @@ use gtk::gio::prelude::FileExt as _;
 use gtk::prelude::*;
 use gtk::{gio, glib, MessageType, ResponseType};
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::is_in_memory;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -175,8 +176,7 @@ pub fn format_parent_relative_path(
 
 /// Whether a file is in a file system that is kept in memory, where files are not watched.
 pub fn is_file_on_tmpfs(file: &gio::File) -> bool {
-    let mount = file.path().and_then(|path| gio::UnixMountEntry::for_file_path(path).0);
-    mount.is_some_and(|m| m.fs_type() == "tmpfs")
+    file.path().is_some_and(|path| is_in_memory(&path))
 }
 
 #[cfg(test)]

@@ -38,6 +38,7 @@ pub mod menuhelpers;
 pub mod misc;
 pub mod newdifftab;
 pub mod patchdialog;
+pub mod platform;
 pub mod preferences;
 pub mod recent;
 pub mod settings;

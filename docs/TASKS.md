@@ -60,3 +60,9 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] README, CONTRIBUTING, CHANGELOG; `cargo fmt` and `cargo clippy` have no complaints
 - [x] Packages for Ubuntu, Fedora and Flatpak (`packaging/build.sh`), installed and used in clean containers
       (`packaging/test.sh`: Ubuntu 22.04, 24.04, 26.04, Fedora 44, 45)
+
+## Phase 7: platform module
+- [x] `oxymeld_core::platform` (Unix, Windows) and `oxymeld/src/platform.rs`; `tools/check_platform.sh` type-checks
+      `oxymeld-core` and `oxymeld-vc` for macOS and Windows; all tests, command line and git comparisons as before
+- [ ] Paths with drive letters and `\` in the version control back ends
+- [ ] Build, run and package on macOS and Windows

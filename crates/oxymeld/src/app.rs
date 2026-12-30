@@ -32,9 +32,9 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::optparse::{Parsed, Parser};
+use oxymeld_core::platform::{bytes, from_bytes};
 use std::cell::RefCell;
-use std::ffi::{CString, OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::ffi::{OsStr, OsString};
 use std::path::PathBuf;
 
 /// What to do after the command line has been handled.
@@ -151,29 +151,13 @@ impl Default for MeldApp {
     }
 }
 
-impl MeldApp {
-    /// Like `run`, which cannot handle arguments that are not UTF-8.
-    pub fn run_with_command_line(&self) -> i32 {
-        use glib::translate::ToGlibPtr;
-        let arguments: Vec<_> = std::env::args_os()
-            .map(|a| CString::new(a.into_vec()).expect("arguments cannot contain a zero"))
-            .collect();
-        let mut pointers: Vec<_> = arguments.iter().map(|a| a.as_ptr().cast_mut()).collect();
-        let count = pointers.len() as i32;
-        pointers.push(std::ptr::null_mut());
-        let app: &gio::Application = self.upcast_ref();
-        // SAFETY: GLib copies the list and does not change the texts.
-        unsafe { gio::ffi::g_application_run(app.to_glib_none().0, count, pointers.as_mut_ptr()) }
-    }
-}
-
 /// Bytes that are not valid UTF-8 are represented by these characters, for private use, so that
 /// a file name survives being handled as text.
 const FIRST_INVALID_BYTE: u32 = 0x10_FE00;
 
 pub(crate) fn to_text(arg: &OsStr) -> String {
     let mut text = String::new();
-    for chunk in arg.as_bytes().utf8_chunks() {
+    for chunk in bytes(arg).utf8_chunks() {
         text.push_str(chunk.valid());
         let invalid = chunk.invalid().iter();
         text.extend(invalid.filter_map(|&b| char::from_u32(FIRST_INVALID_BYTE + u32::from(b))));
@@ -182,14 +166,14 @@ pub(crate) fn to_text(arg: &OsStr) -> String {
 }
 
 pub(crate) fn from_text(text: &str) -> OsString {
-    let mut bytes = Vec::new();
+    let mut name = Vec::new();
     for c in text.chars() {
         match u32::from(c).checked_sub(FIRST_INVALID_BYTE) {
-            Some(b @ 0x80..=0xFF) => bytes.push(b as u8),
-            _ => bytes.extend(c.encode_utf8(&mut [0; 4]).as_bytes()),
+            Some(b @ 0x80..=0xFF) => name.push(b as u8),
+            _ => name.extend(c.encode_utf8(&mut [0; 4]).as_bytes()),
         }
     }
-    OsString::from_vec(bytes)
+    from_bytes(name)
 }
 
 fn print(command_line: &gio::ApplicationCommandLine, text: &str) {
@@ -412,9 +396,9 @@ mod tests {
 
     #[test]
     fn arguments_survive() {
-        for bytes in [&b"plain"[..], b"caf\xc3\xa9", b"caf\xe9 \xff\x80", b"\xc3"] {
-            let arg = OsStr::from_bytes(bytes);
-            assert_eq!(from_text(&to_text(arg)), arg);
+        for name in [&b"plain"[..], b"caf\xc3\xa9", b"caf\xe9 \xff\x80", b"\xc3"] {
+            let arg = from_bytes(name);
+            assert_eq!(from_text(&to_text(&arg)), arg);
         }
     }
 }

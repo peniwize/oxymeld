@@ -33,10 +33,10 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
 use std::io;
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::{bytes, from_bytes};
 
 pub mod bzr;
 pub mod cvs;
@@ -273,7 +273,7 @@ pub struct Core {
 
 /// Is `path` the folder `parent`, or anything in it?
 fn is_under(path: &OsStr, parent: &OsStr) -> bool {
-    let (path, parent) = (path.as_bytes(), parent.as_bytes());
+    let (path, parent) = (bytes(path), bytes(parent));
     match path.strip_prefix(parent) {
         Some(rest) => rest.is_empty() || parent.ends_with(b"/") || rest[0] == b'/',
         None => false,
@@ -332,13 +332,13 @@ impl Core {
 
     /// The part of a path below the root
     fn repo_relative(&self, plugin: Plugin, path: &Path) -> Result<OsString> {
-        let mut prefix = self.root.clone().into_os_string().into_vec();
+        let mut prefix = bytes(self.root.as_os_str()).to_vec();
         // Python bug: only the git back end considers that "/" already ends with a separator.
         if prefix != b"/" {
             prefix.push(b'/');
         }
-        match path.as_os_str().as_bytes().strip_prefix(&prefix[..]) {
-            Some(rest) => Ok(OsStr::from_bytes(rest).to_owned()),
+        match bytes(path.as_os_str()).strip_prefix(&prefix[..]) {
+            Some(rest) => Ok(from_bytes(rest)),
             None => Err(VcError::InvalidPath {
                 vc: plugin.name(),
                 path: path.to_owned(),
@@ -363,7 +363,7 @@ fn display_name(path: &OsStr) -> String {
 ///
 /// Python bug: a file in the root folder whose name starts with "-" is taken for an option.
 fn file_arg(path: OsString) -> OsString {
-    if path.as_bytes().starts_with(b"-") {
+    if bytes(&path).starts_with(b"-") {
         let mut safe = OsString::from("./");
         safe.push(path);
         return safe;

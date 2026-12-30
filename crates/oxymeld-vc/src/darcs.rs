@@ -23,8 +23,9 @@
 
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+use oxymeld_core::platform::from_bytes;
 
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, split_records, Core, Plugin, Result, Runner, State, Vc, VcError};
@@ -158,7 +159,7 @@ impl Vc for Darcs {
             // Python bug: the names are relative to the root, but are taken as relative to the
             // location, so nothing is found if that is a sub-folder.
             let root = self.core.root.as_os_str();
-            let path = ospath::normpath(&ospath::join(root, OsStr::from_bytes(name)));
+            let path = ospath::normpath(&ospath::join(root, &from_bytes(name)));
             if state == State::NonExist {
                 old_name = Some(path.clone());
             } else if state == State::Renamed {

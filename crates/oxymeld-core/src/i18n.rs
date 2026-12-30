@@ -19,45 +19,20 @@
 //! `Gtk.Builder` translates `.ui` files with the same C library functions, so binding the
 //! domain once covers both the UI files and the strings in the code.
 
-use std::ffi::{CStr, CString};
-use std::os::raw::{c_char, c_ulong};
+use crate::platform::{self, dgettext, dngettext};
+use std::ffi::{c_ulong, CStr, CString};
 use std::path::Path;
 
 pub const DOMAIN: &CStr = c"oxymeld";
-
-extern "C" {
-    fn bindtextdomain(domain: *const c_char, dirname: *const c_char) -> *mut c_char;
-    fn bind_textdomain_codeset(domain: *const c_char, codeset: *const c_char) -> *mut c_char;
-    fn textdomain(domain: *const c_char) -> *mut c_char;
-    fn dgettext(domain: *const c_char, msgid: *const c_char) -> *mut c_char;
-    fn dngettext(
-        domain: *const c_char,
-        msgid: *const c_char,
-        msgid_plural: *const c_char,
-        n: c_ulong,
-    ) -> *mut c_char;
-}
 
 /// Set the process locale from the environment and bind the `oxymeld` text domain.
 ///
 /// Returns false if the environment names a locale the system does not have, in which case the
 /// "C" locale is used.
 pub fn init(locale_dir: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    // SAFETY: all arguments are valid NUL-terminated strings; called before threads start.
-    unsafe {
-        let mut ok = true;
-        if libc::setlocale(libc::LC_ALL, c"".as_ptr()).is_null() {
-            ok = false;
-            libc::setlocale(libc::LC_ALL, c"C".as_ptr());
-        }
-        if let Ok(dir) = CString::new(locale_dir.as_os_str().as_bytes()) {
-            bindtextdomain(DOMAIN.as_ptr(), dir.as_ptr());
-        }
-        bind_textdomain_codeset(DOMAIN.as_ptr(), c"UTF-8".as_ptr());
-        textdomain(DOMAIN.as_ptr());
-        ok
-    }
+    let ok = platform::set_locale();
+    platform::bind_domain(DOMAIN, locale_dir);
+    ok
 }
 
 /// Translate a message (Python's `_`).

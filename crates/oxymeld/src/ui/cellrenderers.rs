@@ -24,13 +24,12 @@ use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use std::cell::Cell;
-use std::ffi::{CStr, CString};
 
 /// Times up to this one mean that there is none.
 const MIN_TIMESTAMP: f64 = -2147483648.0;
 
 /// Whole seconds in local time; None if Python's `datetime` cannot represent it.
-fn local_time(timestamp: f64) -> Option<libc::tm> {
+fn local_time(timestamp: f64) -> Option<glib::DateTime> {
     if !timestamp.is_finite() {
         return None;
     }
@@ -42,40 +41,22 @@ fn local_time(timestamp: f64) -> Option<libc::tm> {
     } else if microseconds < 0.0 {
         seconds -= 1;
     }
-    // SAFETY: the structure is only valid data, and localtime_r fills it.
-    let tm = unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        libc::localtime_r(&seconds, &mut tm).as_ref()?;
-        tm
-    };
-    (1..=9999).contains(&(tm.tm_year + 1900)).then_some(tm)
+    glib::DateTime::from_unix_local(seconds).ok()
+}
+
+fn format_time(timestamp: f64, format: &str) -> String {
+    let text = local_time(timestamp).and_then(|time| time.format(format).ok());
+    text.map(Into::into).unwrap_or_default()
 }
 
 /// In the language of the user, e.g. "Tue 29 Dec 2026 16:36:25"
 pub fn format_date(timestamp: f64) -> String {
-    let Some(tm) = local_time(timestamp) else { return String::new() };
-    let format: &CStr = c"%a %d %b %Y %H:%M:%S";
-    let mut buffer = [0u8; 256];
-    // SAFETY: the buffer is passed with its size, and strftime terminates the text.
-    let size =
-        unsafe { libc::strftime(buffer.as_mut_ptr().cast(), buffer.len(), format.as_ptr(), &tm) };
-    CString::new(&buffer[..size])
-        .map(|text| text.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    format_time(timestamp, "%a %d %b %Y %H:%M:%S")
 }
 
 /// E.g. "2026-12-29T16:36:25"
 pub fn format_iso_date(timestamp: f64) -> String {
-    let Some(tm) = local_time(timestamp) else { return String::new() };
-    format!(
-        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec
-    )
+    format_time(timestamp, "%Y-%m-%dT%H:%M:%S")
 }
 
 /// E.g. "12.3 kB"; nothing for -1

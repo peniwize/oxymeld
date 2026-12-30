@@ -24,22 +24,19 @@
 //! textual behaviour of Python is reproduced here.
 
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 
-fn to_os(bytes: &[u8]) -> OsString {
-    OsStr::from_bytes(bytes).to_owned()
-}
+use oxymeld_core::platform::{bytes, from_bytes};
 
 /// `os.path.split`
 pub fn split(path: &OsStr) -> (OsString, OsString) {
-    let p = path.as_bytes();
+    let p = bytes(path);
     let i = p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1);
     let (mut head, tail) = p.split_at(i);
     if let Some(last) = head.iter().rposition(|&c| c != b'/') {
         head = &head[..=last];
     }
-    (to_os(head), to_os(tail))
+    (from_bytes(head), from_bytes(tail))
 }
 
 /// `os.path.dirname`
@@ -54,11 +51,11 @@ pub fn basename(path: &OsStr) -> OsString {
 
 /// `os.path.join` for two parts
 pub fn join(a: &OsStr, b: &OsStr) -> OsString {
-    if b.as_bytes().starts_with(b"/") {
+    if bytes(b).starts_with(b"/") {
         return b.to_owned();
     }
     let mut out = a.to_owned();
-    if !a.is_empty() && !a.as_bytes().ends_with(b"/") {
+    if !a.is_empty() && !bytes(a).ends_with(b"/") {
         out.push("/");
     }
     out.push(b);
@@ -67,19 +64,19 @@ pub fn join(a: &OsStr, b: &OsStr) -> OsString {
 
 /// The extension part of `os.path.splitext`, including the dot
 pub fn extension(path: &OsStr) -> OsString {
-    let p = path.as_bytes();
+    let p = bytes(path);
     let name = &p[p.iter().rposition(|&c| c == b'/').map_or(0, |i| i + 1)..];
     // Leading dots do not start an extension.
     let first = name.iter().position(|&c| c != b'.').unwrap_or(name.len());
     match name.iter().rposition(|&c| c == b'.') {
-        Some(dot) if dot > first => to_os(&name[dot..]),
+        Some(dot) if dot > first => from_bytes(&name[dot..]),
         _ => OsString::new(),
     }
 }
 
 /// `os.path.normpath`
 pub fn normpath(path: &OsStr) -> OsString {
-    let p = path.as_bytes();
+    let p = bytes(path);
     if p.is_empty() {
         return ".".into();
     }
@@ -108,12 +105,12 @@ pub fn normpath(path: &OsStr) -> OsString {
     if out.is_empty() {
         out.push(b'.');
     }
-    OsString::from_vec(out)
+    from_bytes(out)
 }
 
 /// `os.path.abspath`; also what `GFile.get_path()` returns for a non-empty path
 pub fn abspath(path: &OsStr) -> OsString {
-    if path.as_bytes().starts_with(b"/") {
+    if bytes(path).starts_with(b"/") {
         return normpath(path);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| "/".into());
@@ -124,7 +121,7 @@ pub fn abspath(path: &OsStr) -> OsString {
 pub fn relpath(path: &OsStr, start: &OsStr) -> OsString {
     let (path, start) = (abspath(path), abspath(start));
     let parts = |p: &OsString| -> Vec<Vec<u8>> {
-        p.as_bytes().split(|&c| c == b'/').filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect()
+        bytes(p).split(|&c| c == b'/').filter(|s| !s.is_empty()).map(<[u8]>::to_vec).collect()
     };
     let (path, start) = (parts(&path), parts(&start));
     let common = path.iter().zip(&start).take_while(|(a, b)| a == b).count();
@@ -133,7 +130,7 @@ pub fn relpath(path: &OsStr, start: &OsStr) -> OsString {
     if out.is_empty() {
         return ".".into();
     }
-    OsString::from_vec(out.join(&b'/'))
+    from_bytes(out.join(&b'/'))
 }
 
 /// `os.path.isdir`

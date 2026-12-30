@@ -14,6 +14,9 @@ change, normally the GPL, version 2 or later.  You keep the copyright; there is 
   notices, name it in [AUTHORS](AUTHORS), and make sure that its licence is compatible with the GPL, version 2 or later.
   `reuse lint` (from <https://reuse.software/>) must succeed.
 * After changing `Cargo.lock`, run `tools/third_party.py`.
+* Code that depends on the operating system belongs into `oxymeld_core::platform`, or, if it needs GLib, into
+  `crates/oxymeld/src/platform.rs`.  `tools/check_platform.sh` checks this, and that the parts without GTK compile for
+  macOS and Windows.
 * Please say in the pull request if parts were made with generative AI.  (The first version was, to a large extent.)
 
 [docs/PORTING.md](docs/PORTING.md) has the conventions of the code, and [docs/FACTS.md](docs/FACTS.md) what was found out about
@@ -22,7 +25,8 @@ GTK and Meld.
 ## Folders
 
 * `crates/oxymeld`: the application; `data` and `resources` have files that were taken from Meld and adapted
-* `crates/oxymeld-core`: comparison, merging, undo and others, without GTK
+* `crates/oxymeld-core`: comparison, merging, undo and others, without GTK; its folder `platform` has everything that
+  is different on Linux, macOS and Windows
 * `crates/oxymeld-vc`: version control systems
 * `crates/pyre`: Python's regular expressions, for text filters
 * `packaging`: packages for Ubuntu, Fedora and Flatpak

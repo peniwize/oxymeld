@@ -23,9 +23,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use oxymeld_core::platform::{bytes, from_bytes, is_executable};
 
 use crate::process::{self, argv};
 use crate::{file_arg, ospath, Core, Plugin, Result, Runner, State, Vc, VcError};
@@ -46,13 +47,10 @@ impl Cvs {
 pub(crate) fn command() -> &'static str {
     static COMMAND: OnceLock<&str> = OnceLock::new();
     COMMAND.get_or_init(|| {
-        use std::os::unix::fs::PermissionsExt;
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let found = std::env::split_paths(&path).any(|dir| {
-            dir.join("cvsnt")
-                .metadata()
-                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        });
+        let name = format!("cvsnt{}", std::env::consts::EXE_SUFFIX);
+        let found = std::env::split_paths(&path)
+            .any(|dir| dir.join(&name).metadata().is_ok_and(|m| is_executable(&m)));
         if found {
             "cvsnt"
         } else {
@@ -134,9 +132,9 @@ impl Vc for Cvs {
         let mut args: Vec<PathBuf> = Vec::new();
         for file in files.iter().filter(|f| f.is_file()) {
             let relative = ospath::relpath(file.as_os_str(), root);
-            let bytes = relative.as_bytes();
-            let ends = (0..=bytes.len()).filter(|&i| i == bytes.len() || bytes[i] == b'/');
-            args.extend(ends.map(|i| ospath::join(root, OsStr::from_bytes(&bytes[..i])).into()));
+            let name = bytes(&relative);
+            let ends = (0..=name.len()).filter(|&i| i == name.len() || name[i] == b'/');
+            args.extend(ends.map(|i| ospath::join(root, &from_bytes(&name[..i])).into()));
         }
         runner(&argv![command(), "add"], &args, true, self.root());
         Ok(())
@@ -198,7 +196,7 @@ impl Vc for Cvs {
             let mut by_name: HashMap<Vec<u8>, VecDeque<usize>> = HashMap::new();
             for (i, file) in group.iter().enumerate() {
                 let name = ospath::basename(file);
-                let name = name.as_bytes().trim_ascii().to_vec();
+                let name = bytes(&name).trim_ascii().to_vec();
                 by_name.entry(name).or_default().push_back(i);
             }
             let mut next = 0;

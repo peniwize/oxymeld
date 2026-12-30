@@ -31,6 +31,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use oxymeld_core::platform;
+
 use crate::tempfile;
 
 /// Build an argument vector from anything string-like
@@ -44,6 +46,7 @@ pub(crate) use argv;
 fn command(argv: &[OsString], cwd: Option<&OsStr>) -> Command {
     let mut cmd = Command::new(&argv[0]);
     cmd.args(&argv[1..]).stdin(Stdio::inherit());
+    platform::hide_console(&mut cmd);
     if let Some(dir) = cwd {
         cmd.current_dir(dir);
     }
@@ -111,12 +114,7 @@ pub fn run_with_limit(argv: &[OsString], cwd: &OsStr, limit: Duration) -> io::Re
     let _ = finished.recv_timeout(limit);
     while child.try_wait()?.is_none() {
         if Instant::now() >= deadline {
-            // SIGTERM and not SIGKILL (`Child::kill`): git then removes its lock file.
-            if let Ok(pid) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: plain system call; the child has not been waited for, so the
-                // process id still belongs to it.
-                unsafe { libc::kill(pid, libc::SIGTERM) };
-            }
+            platform::terminate(&mut child);
             child.wait()?;
             break;
         }

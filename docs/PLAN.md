@@ -36,6 +36,7 @@ are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the reposi
 | Reuse upstream `.ui`, CSS, icons, styles, gschema, translations | These define the UI; reusing them avoids divergence. |
 | `crates/oxymeld-core`: no GTK | Diff engine, filters, VC, undo etc. are testable in seconds and against the Python code. |
 | `crates/oxymeld`: the GTK application | Thin port of the widget classes. |
+| `oxymeld_core::platform`: what depends on the system | macOS and Windows need changes in one place only, and the compiler can check them on Linux. |
 | Differential tests against the Python modules | Equality with the oracle is checked, not assumed. |
 
 ## Phases
@@ -60,7 +61,9 @@ tested:
 * Pictures of the version control view were compared for git only, not the other systems.
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
-  KWin or Mutter).  The original's code for macOS and Windows was not ported.
+  KWin or Mutter).
+* macOS and Windows: `tools/check_platform.sh` compiles `oxymeld-core` and `oxymeld-vc` for them, but nothing has been
+  linked or run there.  The version control back ends still expect `/` in paths, so drive letters and `\` do not work.
 * The version control test compares with a corrected original; see DIFFERENCES.md.
 
 ## Running tests beside other work

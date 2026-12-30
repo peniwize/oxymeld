@@ -32,11 +32,11 @@ use gtk::subclass::prelude::*;
 use gtk::{gio, MessageType, ResponseType, TreeRowReference};
 use oxymeld_core::fileops::{self, CopyError};
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::{bytes, error_text};
 use oxymeld_core::task::Step;
 use oxymeld_vc::ospath::{basename, dirname, exists, isdir, isfile};
 use pyre::repr_str;
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 /// A file or folder that is to be copied.
@@ -48,13 +48,13 @@ struct Copy {
 
 /// Python's `repr` for a path, which has a surrogate for each byte that is not valid UTF-8.
 fn repr_path(path: &OsString) -> String {
-    let mut bytes = path.as_bytes().utf8_chunks().flat_map(|chunk| {
+    let mut invalid = bytes(path).utf8_chunks().flat_map(|chunk| {
         let real = chunk.valid().chars().filter(|&c| c == char::REPLACEMENT_CHARACTER);
         real.map(|_| None).chain(chunk.invalid().iter().map(|&b| Some(b)))
     });
     let mut out = String::new();
     for c in repr_str(&text_for_filter(path)).chars() {
-        match (c, if c == char::REPLACEMENT_CHARACTER { bytes.next().flatten() } else { None }) {
+        match (c, if c == char::REPLACEMENT_CHARACTER { invalid.next().flatten() } else { None }) {
             (_, Some(byte)) => out += &format!("\\udc{byte:02x}"),
             (c, None) => out.push(c),
         }
@@ -68,7 +68,7 @@ fn describe(error: &CopyError) -> String {
     match error {
         CopyError::System(code, paths) => {
             let names: Vec<_> = paths.iter().map(name).collect();
-            let text = fileops::errno_text(*code);
+            let text = error_text(*code);
             format!("[Errno {code}] {text}: {}", names.join(" -> "))
         }
         CopyError::NotAFile => "Not a file".to_owned(),

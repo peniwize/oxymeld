@@ -21,6 +21,7 @@
 //! not need GTK, so that they can run in another thread.
 
 use oxymeld_core::misc::all_same;
+use oxymeld_core::platform;
 use oxymeld_vc::State;
 use pyre::misc::apply_text_filters_bytes;
 use pyre::BytesRegex;
@@ -30,7 +31,6 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::hash::Hash;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -70,16 +70,17 @@ pub struct Stat {
     /// As Python calculates it
     pub mtime: f64,
     /// Changes whenever the file does.
-    version: (u64, u64, i64, i64, i64),
+    version: platform::Version,
 }
 
 impl From<&Metadata> for Stat {
     fn from(m: &Metadata) -> Self {
+        let (seconds, nanoseconds) = platform::modified(m);
         Stat {
-            mode: m.mode(),
+            mode: platform::mode(m),
             size: m.len(),
-            mtime: m.mtime() as f64 + 1e-9 * m.mtime_nsec() as f64,
-            version: (m.dev(), m.ino(), m.mtime_nsec(), m.ctime(), m.ctime_nsec()),
+            mtime: seconds as f64 + 1e-9 * nanoseconds as f64,
+            version: platform::version(m),
         }
     }
 }
@@ -91,15 +92,15 @@ impl Stat {
     }
 
     fn kind(&self) -> u32 {
-        self.mode & libc::S_IFMT
+        self.mode & platform::S_IFMT
     }
 
     pub fn is_dir(&self) -> bool {
-        self.kind() == libc::S_IFDIR
+        self.kind() == platform::S_IFDIR
     }
 
     fn is_file(&self) -> bool {
-        self.kind() == libc::S_IFREG
+        self.kind() == platform::S_IFREG
     }
 
     fn shallow_equal(&self, other: &Stat, resolution_ns: i32) -> bool {

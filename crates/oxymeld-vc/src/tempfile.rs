@@ -24,12 +24,13 @@
 
 use std::collections::hash_map::RandomState;
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+
+use oxymeld_core::platform::create_private;
 
 use crate::ospath;
 
@@ -49,15 +50,10 @@ fn random_name() -> String {
         .collect()
 }
 
-fn create_new(path: &Path) -> io::Result<File> {
-    // O_CREAT | O_EXCL never follows a symbolic link.
-    OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)
-}
-
 fn is_usable(dir: &Path) -> bool {
     for _ in 0..100 {
         let path = dir.join(random_name());
-        match create_new(&path) {
+        match create_private(&path) {
             Ok(mut file) => {
                 let written = file.write_all(b"blat").is_ok();
                 return std::fs::remove_file(&path).is_ok() && written;
@@ -93,7 +89,7 @@ pub fn create(prefix: &str, suffix: &OsStr) -> io::Result<(File, PathBuf)> {
         name.push(random_name());
         name.push(suffix);
         let path = temp_dir().join(name);
-        match create_new(&path) {
+        match create_private(&path) {
             Ok(file) => return Ok((file, path)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),

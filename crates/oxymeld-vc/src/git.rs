@@ -25,11 +25,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use oxymeld_core::i18n::{ntr, tr};
+use oxymeld_core::platform::from_bytes;
 
 use crate::process::{self, argv};
 use crate::{
@@ -74,7 +74,7 @@ fn parse_raw_diff(line: &[u8]) -> Option<RawDiff> {
 fn unquote(name: &[u8]) -> OsString {
     let inner = match name {
         [b'"', inner @ .., b'"'] => inner,
-        _ => return OsStr::from_bytes(name).to_owned(),
+        _ => return from_bytes(name),
     };
     let mut out = Vec::with_capacity(inner.len());
     let mut rest = inner.iter().copied().peekable();
@@ -106,7 +106,7 @@ fn unquote(name: &[u8]) -> OsString {
             other => other,
         });
     }
-    OsString::from_vec(out)
+    from_bytes(out)
 }
 
 pub(crate) fn is_installed() -> bool {
@@ -215,10 +215,10 @@ impl Git {
             // "=" and "<" mean that there is nothing to push. Not asking for the commits in
             // these cases makes a repository with many branches much faster.
             if track.contains(&b'>') {
-                let branch = OsStr::from_bytes(branch);
+                let branch = from_bytes(branch);
                 let mut exclude = OsString::from("^");
-                exclude.push(OsStr::from_bytes(remote));
-                let output = self.run(&["rev-list".as_ref(), branch, &exclude, "--".as_ref()])?;
+                exclude.push(from_bytes(remote));
+                let output = self.run(&["rev-list".as_ref(), &branch, &exclude, "--".as_ref()])?;
                 commits.extend(lines(&output).map(|c| String::from_utf8_lossy(c).into_owned()));
             }
             result.push((String::from_utf8_lossy(branch).into_owned(), commits));
@@ -291,7 +291,7 @@ impl Git {
         if ospath::isfile(&path) {
             let content = std::fs::read(&path).unwrap_or_default();
             if let Some(dir) = content.trim_ascii_end().strip_prefix(b"gitdir: ") {
-                return ospath::join(self.root().as_os_str(), OsStr::from_bytes(dir));
+                return ospath::join(self.root().as_os_str(), &from_bytes(dir));
             }
         }
         path
@@ -537,7 +537,7 @@ mod tests {
     #[test]
     fn unquoting() {
         assert_eq!(unquote(b"plain "), OsStr::new("plain "));
-        assert_eq!(unquote(br#""\303\251 \"\\\t\n\377""#).as_bytes(), b"\xc3\xa9 \"\\\t\n\xff");
+        assert_eq!(unquote(br#""\303\251 \"\\\t\n\377""#), from_bytes(b"\xc3\xa9 \"\\\t\n\xff"));
         // Not produced by git, but must not panic.
         assert_eq!(unquote(br#""a\""#), OsStr::new("a"));
         assert_eq!(unquote(br#"""#), OsStr::new("\""));

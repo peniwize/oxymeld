@@ -24,8 +24,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+
+use oxymeld_core::platform::{bytes, from_bytes};
 
 use crate::process::{self, argv};
 use crate::{
@@ -84,13 +85,13 @@ fn property_change(line: &[u8]) -> Option<String> {
 ///
 /// Python bug: the mark is taken for a part of the name, so the states of links are never shown.
 fn strip_link_mark(path: OsString) -> OsString {
-    let Some(stripped) = path.as_bytes().strip_suffix(b"@") else {
+    let Some(stripped) = bytes(&path).strip_suffix(b"@") else {
         return path;
     };
-    let stripped = OsStr::from_bytes(stripped);
+    let stripped = from_bytes(stripped);
     // "@" can also be a part of the name; only the file system can tell.  For something deleted,
     // it is taken for the mark.
-    if Path::new(stripped).is_symlink() || !ospath::lexists(&path) {
+    if Path::new(&stripped).is_symlink() || !ospath::lexists(&path) {
         return stripped.to_owned();
     }
     path
@@ -207,7 +208,7 @@ impl Vc for Bazaar {
         while branch_root.ends_with(b"\n") {
             branch_root.pop();
         }
-        let branch_root = OsString::from_vec(branch_root);
+        let branch_root = from_bytes(branch_root);
         let args = bzr(&["status", "-S", "--no-pending"], &[PathBuf::from(&branch_root)]);
         let output = process::output(&args, None)?;
 
@@ -271,7 +272,7 @@ impl Vc for Bazaar {
 
             let absolute = |name: &[u8]| {
                 let name = name.strip_suffix(b"/").unwrap_or(name);
-                ospath::join(&branch_root, OsStr::from_bytes(name))
+                ospath::join(&branch_root, &from_bytes(name))
             };
             let mut path = absolute(name);
             let marked = path.len();
@@ -280,8 +281,8 @@ impl Vc for Bazaar {
             }
             if let Some(old) = old_name {
                 let mut old = absolute(old);
-                if path.len() < marked && old.as_bytes().ends_with(b"@") {
-                    old = OsStr::from_bytes(&old.as_bytes()[..old.len() - 1]).to_owned();
+                if path.len() < marked && bytes(&old).ends_with(b"@") {
+                    old = from_bytes(&bytes(&old)[..old.len() - 1]);
                 }
                 renames.push((old, path.clone()));
             }

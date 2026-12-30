@@ -30,11 +30,10 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{glib, pango, CompositeTemplate, ResponseType};
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::{bytes, from_bytes};
 use oxymeld_vc::ospath::dirname;
 use oxymeld_vc::Vc;
 use sourceview4::prelude::*;
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 mod imp {
@@ -176,12 +175,12 @@ pub fn describe_commit(vc: &dyn Vc, selected: &[PathBuf]) -> String {
 
 /// The folder that contains all files; empty if there are none.
 pub fn common_folder(files: &[PathBuf]) -> std::ffi::OsString {
-    let mut files = files.iter().map(|f| f.as_os_str().as_bytes());
+    let mut files = files.iter().map(|f| bytes(f.as_os_str()));
     let first = files.next().unwrap_or_default();
     let length = files.fold(first.len(), |length, file| {
         first[..length].iter().zip(file).take_while(|(a, b)| a == b).count()
     });
-    dirname(OsStr::from_bytes(&first[..length]))
+    dirname(&from_bytes(&first[..length]))
 }
 
 /// Break the lines of each paragraph of a message.
