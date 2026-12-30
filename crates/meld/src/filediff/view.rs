@@ -3,6 +3,7 @@
 use super::{CursorDetails, FileDiff};
 use crate::linkmap::PairChanges;
 use crate::sourceview::AnimationType;
+use crate::ui::gtkutil::is_text_measured;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, Adjustment};
@@ -103,7 +104,15 @@ impl FileDiff {
         for view in &self.widgets().textview {
             view.queue_draw();
         }
-        for map in &self.widgets().linkmap[..self.num_panes().saturating_sub(1)] {
+        for map in &self.widgets().sourcemap {
+            map.queue_draw();
+        }
+        self.redraw_between_panes();
+    }
+
+    /// Redraw what is drawn at the heights of the lines on both sides.
+    pub(super) fn redraw_between_panes(&self) {
+        for map in &self.widgets().linkmap {
             map.queue_draw();
         }
         for gutter in &self.widgets().actiongutter {
@@ -118,6 +127,10 @@ impl FileDiff {
         let starts = self.imp().differ.borrow().get_chunk_starts(index);
         for (pane, start) in starts.into_iter().enumerate() {
             let Some(start) = start else { continue };
+            if !is_text_measured(self.view(pane)) {
+                self.view(pane).jump_to_line(start as i32, 0.5);
+                continue;
+            }
             let mut place = self.buffer(pane).iter_at_line(start as i32);
             self.view(pane).scroll_to_iter(&mut place, tolerance, true, 0.5, 0.5);
         }
@@ -142,7 +155,9 @@ impl FileDiff {
         // Show the change in all panes, but the cursor in any case.
         let tolerance = if centered { 0.0 } else { 0.2 };
         self.scroll_to_chunk(target, tolerance);
-        if let Some(cursor) = buffer.get_insert() {
+        if !is_text_measured(view) {
+            view.jump_to_line(start, 0.5);
+        } else if let Some(cursor) = buffer.get_insert() {
             view.scroll_to_mark(&cursor, tolerance, true, 0.5, 0.5);
         }
         // Help the eye to find the change.
@@ -288,9 +303,37 @@ impl FileDiff {
         });
     }
 
+    /// Whether lines that will be on the screen, if this one is at `y_align`, have no height yet.
+    fn is_unmeasured_at(&self, pane: usize, line: i32, y_align: f64) -> bool {
+        let (view, buffer) = (self.view(pane), self.buffer(pane));
+        if is_text_measured(view) {
+            return false;
+        }
+        let height = |line: i32| view.line_yrange(&buffer.iter_at_line(line)).1;
+        let known_height = height(line);
+        if known_height == 0 {
+            return true;
+        }
+        let page = self.widgets().scrolledwindow[pane].vadjustment().page_size();
+        let lines = |part: f64| ((part * page) as i32 / known_height - 1).max(0);
+        let (above, below) = (lines(y_align), lines(1.0 - y_align));
+        let last = buffer.line_count() - 1;
+        height((line - above).max(0)) == 0 || height((line + below).min(last)) == 0
+    }
+
+    /// Have GTK measure the lines that will be on the screen if this one is at `y_align`.
+    fn measure_at(&self, pane: usize, line: i32, y_align: f64) {
+        if self.is_unmeasured_at(pane, line, y_align) {
+            self.view(pane).jump_to_line(line, y_align);
+        }
+    }
+
     /// Scroll the other panes to the same text as in this one.
     pub(super) fn sync_vscroll(&self, mut master: usize) {
         if self.lock_scrolling() || master >= self.num_panes() {
+            return;
+        }
+        if self.view(master).is_position_temporary() {
             return;
         }
         let Some(_lock) = ScrollLock::new(&self.imp().vscroll_locked) else { return };
@@ -343,6 +386,7 @@ impl FileDiff {
 
             let view = self.view(pane);
             let place = self.buffer(pane).iter_at_line(other_line as i32);
+            self.measure_at(pane, place.line(), syncpoint);
             let (y, height) = view.line_yrange(&place);
             let line_part = if place.is_end() { 1.0 } else { other_line - other_line.trunc() };
             let mut value = f64::from(y) + line_part * f64::from(height);
@@ -361,12 +405,7 @@ impl FileDiff {
             }
         }
 
-        for map in &self.widgets().linkmap {
-            map.queue_draw();
-        }
-        for gutter in &self.widgets().actiongutter {
-            gutter.queue_draw();
-        }
+        self.redraw_between_panes();
     }
 
     pub(super) fn upgrade_then(weak: &glib::WeakRef<Self>, f: impl FnOnce(&Self)) {

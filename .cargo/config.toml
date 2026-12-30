@@ -1,2 +1,6 @@
+[build]
+# Two threads less than the machine has, so that it stays usable
+jobs = -2
+
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=mold"]

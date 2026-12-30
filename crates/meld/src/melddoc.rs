@@ -88,6 +88,12 @@ pub trait DocImpl {
         false
     }
 
+    /// Whether to run its tasks before GTK measures all lines of the texts, which takes minutes for
+    /// very long ones.
+    fn is_urgent(&self) -> bool {
+        false
+    }
+
     /// The widget that gets the focus when the tab becomes the current one.
     fn focus_pane(&self) -> Option<gtk::Widget> {
         None

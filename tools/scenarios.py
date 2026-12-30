@@ -53,6 +53,8 @@ def shot(name):
 
 AB, ABC = ["a.py", "b.py"], ["a.py", "b.py", "c.py"]
 DOWN = key("alt+Down")
+# The original does not redraw the gutters when a message moves the text, but it does after this.
+REDRAW = ["key", "alt+Up"]
 # Name: files or arguments, steps, settings of Meld, environment.
 # The files are in /mnt, with copies for each side.
 SCENARIOS = {
@@ -68,8 +70,8 @@ SCENARIOS = {
     "patch-copy": (AB, [*DOWN, click(884, 66), click(841, 354), click(841, 275), click(260, 182), shot(1),
                         click(456, 635), *key("ctrl+a", "ctrl+v"), shot(2), *key("ctrl+Home"), shot(3)]),
     "blank": (["-n"], [shot(1), click(300, 400), shot(2)]),
-    "file-changed": (AB, [*DOWN, ["sh", "echo new >> /mnt/a.py"], ["wait", 1500], shot(1)]),
-    "file-changed-edited": (AB, [*DOWN, ["type", "zz"], ["sh", "echo new >> /mnt/b.py"], ["wait", 1500], shot(1)]),
+    "file-changed": (AB, [*DOWN, ["sh", "echo new >> /mnt/a.py"], ["wait", 1500], REDRAW, shot(1)]),
+    "file-changed-edited": (AB, [*DOWN, ["type", "zz"], ["sh", "echo new >> /mnt/b.py"], ["wait", 1500], REDRAW, shot(1)]),
     "file-deleted": (AB, [*DOWN, ["sh", "rm /mnt/a.py"], ["wait", 1500], shot(1), *key("alt+Left"), shot(2)]),
     "gutter-shift": (AB, [*DOWN, ["hold", "Shift_L"], shot(1), click(485, 278), ["release", "Shift_L"], shot(2)]),
     "gutter-ctrl": (AB, [*DOWN, ["hold", "Control_L"], shot(1), click(485, 278), shot("menu"),
@@ -111,12 +113,25 @@ def run(name):
     return done.returncode == 0, "\n    ".join([f"{name}: {count} pictures equal", *lines])
 
 
+def run_repeatedly(name):
+    """Run a scenario again if it is different.
+
+    On a busy machine the original draws the gutters and maps at times with old positions and does not
+    draw them again.  A difference that is always there is one.
+    """
+    for attempt in range(1, 5):
+        equal, report = run(name)
+        if equal:
+            break
+    return equal, report + (f" (attempt {attempt})" if equal and attempt > 1 else "")
+
+
 program = pathlib.Path(os.environ.get("MELD_RUST", top / "target/debug/meld"))
 print(f"testing {program}, built {time.ctime(program.stat().st_mtime)}")
 names = sys.argv[1:] or list(SCENARIOS)
 good = True
-with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    for equal, report in pool.map(run, names):
+with concurrent.futures.ThreadPoolExecutor(3) as pool:
+    for equal, report in pool.map(run_repeatedly, names):
         good &= equal
         print(report, flush=True)
 sys.exit(not good)

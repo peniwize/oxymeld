@@ -101,6 +101,13 @@ glib::wrapper! {
     }
 }
 
+/// Whether GtkTextView has measured all lines.  It does that when idle, from the first to the last
+/// one and where the user looks; until then lines have no height.
+pub fn is_text_measured(view: &impl IsA<gtk::TextView>) -> bool {
+    let view = view.upcast_ref::<gtk::TextView>();
+    view.buffer().is_none_or(|b| view.line_yrange(&b.end_iter()).1 > 0)
+}
+
 /// An action that shows and switches a boolean property, like `GPropertyAction`, which however
 /// owns the object: together with an object that owns its actions, neither would ever be freed.
 pub fn property_action(object: &impl IsA<glib::Object>, property: &'static str) -> gio::SimpleAction {

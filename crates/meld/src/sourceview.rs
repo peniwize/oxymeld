@@ -2,10 +2,9 @@
 
 use crate::buffer::MeldBuffer;
 use crate::settings::{bind_settings_view, meld_settings, settings, MeldSettings};
-use crate::ui::gtkutil::set_source;
 use crate::style::{colour_lookup_with_fallback, common_theme, ColourMap};
 use crate::template::guard;
-use crate::ui::gtkutil::override_font;
+use crate::ui::gtkutil::{is_text_measured, override_font, set_source};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{cairo, ffi, gdk, gio, glib, pango};
@@ -86,6 +85,29 @@ pub struct Animation {
     kind: AnimationType,
 }
 
+/// Whether it is too early to draw a long text; it is then drawn a moment later.
+///
+/// Lines have no height until GtkTextView has measured them.  If it has not come beyond the visible
+/// part yet, *all* other lines seem to be at the lower edge, and drawing them takes seconds.
+fn draw_later(view: &impl IsA<gtk::TextView>) -> bool {
+    let view: &gtk::TextView = view.upcast_ref();
+    let Some(buffer) = view.buffer().filter(|b| b.line_count() > 1000) else { return false };
+    let end = view.line_yrange(&buffer.end_iter()).0;
+    let visible = view.visible_rect();
+    // GTK also draws a part that is not visible.
+    let margin = visible.height() / 2 + 100;
+    if is_text_measured(view) || end > visible.y() + visible.height() + margin {
+        return false;
+    }
+    let weak = view.downgrade();
+    // Not an idle handler: it would have to wait until all lines are measured.
+    glib::timeout_add_local_once(std::time::Duration::from_millis(5), move || {
+        if let Some(view) = weak.upgrade() {
+            view.queue_draw();
+        }
+    });
+    true
+}
 
 mod imp {
     use super::*;
@@ -118,6 +140,10 @@ mod imp {
         animation_source: RefCell<Option<glib::SourceId>>,
         line_height: Cell<Option<i32>>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
+        /// The upper visible line and how far its beginning is above the edge, while GTK measures
+        /// the text
+        upper_edge: RefCell<Option<(gtk::TextMark, f64)>>,
+        scroll_handlers: RefCell<Option<(gtk::Adjustment, [glib::SignalHandlerId; 2])>>,
     }
 
     #[glib::object_subclass]
@@ -225,6 +251,7 @@ mod imp {
             obj.connect_overscroll_num_lines_notify(|view| {
                 view.set_bottom_margin(view.overscroll_num_lines() * view.line_height());
             });
+            obj.connect_vadjustment_notify(|view| view.imp().watch_scrolling());
         }
 
         fn dispose(&self) {
@@ -235,6 +262,13 @@ mod imp {
     }
 
     impl WidgetImpl for MeldSourceView {
+        fn draw(&self, context: &cairo::Context) -> glib::Propagation {
+            if super::draw_later(&*self.obj()) {
+                return glib::Propagation::Proceed;
+            }
+            self.parent_draw(context)
+        }
+
         fn realize(&self) {
             let obj = self.obj();
             let meld_settings = meld_settings();
@@ -333,6 +367,72 @@ mod imp {
                         tag.set_foreground_rgba(Some(&lookup("meld:dimmed", "foreground")));
                     }
                 }
+            }
+        }
+
+        /// Keep the position while GTK measures the lines of a long text.
+        ///
+        /// When it has measured lines above the visible part, it moves the position accordingly, but
+        /// raises the upper limit of the adjustment only afterwards.  The position therefore ends
+        /// up at the old limit, which is some other part of the text.
+        fn watch_scrolling(&self) {
+            if let Some((adjustment, handlers)) = self.scroll_handlers.take() {
+                handlers.into_iter().for_each(|h| adjustment.disconnect(h));
+            }
+            let Some(adjustment) = self.obj().vadjustment() else { return };
+            let handler = |f: fn(&Self, &gtk::Adjustment)| {
+                let weak = self.obj().downgrade();
+                move |adjustment: &gtk::Adjustment| {
+                    if let Some(obj) = weak.upgrade() {
+                        f(obj.imp(), adjustment);
+                    }
+                }
+            };
+            let handlers = [
+                adjustment.connect_value_changed(handler(Self::remember_upper_edge)),
+                adjustment.connect_changed(handler(Self::restore_upper_edge)),
+            ];
+            self.scroll_handlers.replace(Some((adjustment, handlers)));
+        }
+
+        fn remember_upper_edge(&self, adjustment: &gtk::Adjustment) {
+            let obj = self.obj();
+            if obj.is_position_temporary() {
+                return;
+            }
+            let buffer = obj.meld_buffer();
+            let old = self.upper_edge.take();
+            if !is_text_measured(&*obj) {
+                let (line, y) = obj.line_at_y(adjustment.value() as i32);
+                let offset = adjustment.value() - f64::from(y);
+                let is_usable =
+                    |mark: &gtk::TextMark| mark.buffer().as_ref() == Some(buffer.upcast_ref());
+                let mark = match old.map(|(mark, _)| mark).filter(is_usable) {
+                    Some(mark) => {
+                        buffer.move_mark(&mark, &line);
+                        Some(mark)
+                    }
+                    None => buffer.create_mark(None, &line, true),
+                };
+                self.upper_edge.replace(mark.map(|mark| (mark, offset)));
+            } else if let Some((mark, _)) = old.filter(|(mark, _)| !mark.is_deleted()) {
+                if let Some(buffer) = mark.buffer() {
+                    buffer.delete_mark(&mark);
+                }
+            }
+        }
+
+        fn restore_upper_edge(&self, adjustment: &gtk::Adjustment) {
+            let obj = self.obj();
+            let Some((mark, offset)) = self.upper_edge.borrow().clone() else { return };
+            let buffer = obj.meld_buffer();
+            if mark.buffer().as_ref() != Some(buffer.upcast_ref()) || obj.is_position_temporary() {
+                return;
+            }
+            let value = f64::from(obj.line_yrange(&buffer.iter_at_mark(&mark)).0) + offset;
+            // Setting a value ends an animation, also if it is the same.
+            if value != adjustment.value() {
+                adjustment.set_value(value);
             }
         }
 
@@ -608,6 +708,13 @@ mod map_imp {
         }
     }
     impl WidgetImpl for MeldSourceMap {
+        fn draw(&self, context: &gtk::cairo::Context) -> glib::Propagation {
+            if super::draw_later(&*self.obj()) {
+                return glib::Propagation::Proceed;
+            }
+            self.parent_draw(context)
+        }
+
         fn preferred_width(&self) -> (i32, i32) {
             const COMPACT_MODE_WIDTH: i32 = 40;
             if self.compact_view.get() {
@@ -642,6 +749,42 @@ glib::wrapper! {
 impl MeldSourceView {
     pub fn meld_buffer(&self) -> MeldBuffer {
         self.buffer().and_downcast().expect("the constructor sets a MeldBuffer")
+    }
+
+    /// Whether GTK is just changing the height of the text and has not adapted the adjustment yet.
+    pub fn is_position_temporary(&self) -> bool {
+        let Some((buffer, adjustment)) = self.buffer().zip(self.vadjustment()) else { return false };
+        let (y, height) = self.line_yrange(&buffer.end_iter());
+        f64::from(y + height + self.top_margin() + self.bottom_margin()) > adjustment.upper()
+    }
+
+    /// Scroll to a line at once, also if GTK has not measured it and the lines around it yet.
+    pub fn jump_to_line(&self, line: i32, y_align: f64) {
+        const TAG: &str = "meld-measure";
+        let buffer = self.meld_buffer();
+        let start = buffer.iter_at_line(line);
+        let Some(mark) = buffer.create_mark(None, &start, true) else { return };
+        let (Some(horizontal), Some(vertical)) = (self.hadjustment(), self.vadjustment()) else {
+            return;
+        };
+        let x = horizontal.value();
+        self.scroll_to_mark(&mark, 0.0, true, 0.0, y_align);
+        buffer.delete_mark(&mark);
+        // This would only happen after measuring all lines, except if a line has become invalid.
+        // The tag changes nothing, but GTK does not know that.
+        if let Some(table) = buffer.tag_table().filter(|t| t.lookup(TAG).is_none()) {
+            table.add(&gtk::TextTag::builder().name(TAG).scale(1.0).build());
+        }
+        let mut end = start.clone();
+        end.forward_line();
+        buffer.apply_tag_by_name(TAG, &start, &end);
+        buffer.remove_tag_by_name(TAG, &start, &end);
+        // Now it happens when idle, or whenever the view gets its size, also if that is the same.
+        self.imp().parent_size_allocate(&self.allocation());
+        // GTK has begun to move there slowly, which goes wrong if the heights change meanwhile.
+        let y = f64::from(self.line_yrange(&buffer.iter_at_line(line)).0);
+        vertical.set_value((y - y_align * vertical.page_size()).floor());
+        horizontal.set_value(x);
     }
 
     /// The approximate height of a line.

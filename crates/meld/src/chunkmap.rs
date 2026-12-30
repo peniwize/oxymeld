@@ -3,7 +3,7 @@
 use crate::settings::meld_settings;
 use crate::style::{common_theme, ColourMap};
 use crate::treehelpers::next_sibling;
-use crate::ui::gtkutil::{iter_at_location, set_source};
+use crate::ui::gtkutil::{is_text_measured, iter_at_location, set_source};
 use glib::Properties;
 use gtk::cairo::{self, Context};
 use gtk::gdk::RGBA;
@@ -24,10 +24,17 @@ const HANDLE_OUTLINE_ALPHA: f64 = 0.4;
 #[derive(Default)]
 pub struct MapState {
     have_grab: Cell<bool>,
-    cached_map: RefCell<Option<cairo::Surface>>,
+    cached_map: RefCell<Option<CachedMap>>,
     colours: RefCell<(ColourMap, ColourMap)>,
     settings_handler: RefCell<Option<glib::SignalHandlerId>>,
     controllers: OnceCell<(gtk::GestureMultiPress, gtk::EventControllerMotion)>,
+}
+
+#[derive(Clone)]
+struct CachedMap {
+    surface: cairo::Surface,
+    is_measured: bool,
+    height: f64,
 }
 
 trait ChunkMapImpl: WidgetImpl
@@ -41,6 +48,10 @@ where
     /// The part of the height that the map uses
     fn height_scale(&self) -> f64 {
         1.0
+    }
+    /// Whether the heights of all lines are known
+    fn is_measured(&self) -> bool {
+        true
     }
     fn areas_by_tag(&self) -> TaggedAreas;
     fn scroll_to_location(&self, location: f64, animate: bool);
@@ -176,9 +187,14 @@ where
     let x1 = f64::from(width) - 2.0 * x0;
     let height_scale = f64::from(height) * map.height_scale();
 
-    let cached = map.map_state().cached_map.borrow().clone();
+    // A map that was drawn before all lines were measured has to follow the changing heights.
+    let is_measured = map.is_measured();
+    let is_current = |cached: &&CachedMap| {
+        cached.is_measured == is_measured && (cached.height - height_scale).abs() < 1.0
+    };
+    let cached = map.map_state().cached_map.borrow().as_ref().filter(is_current).cloned();
     let surface = match cached {
-        Some(surface) => surface,
+        Some(cached) => cached.surface,
         None => {
             let content = cairo::Content::ColorAlpha;
             let surface = context.target().create_similar(content, width, height)?;
@@ -210,7 +226,8 @@ where
             cached.rectangle(x0, -0.5, x1, height_scale + 0.5);
             set_source(&cached, Some(&colours.border));
             cached.stroke()?;
-            map.map_state().cached_map.replace(Some(surface.clone()));
+            let cached = CachedMap { surface: surface.clone(), is_measured, height: height_scale };
+            map.map_state().cached_map.replace(Some(cached));
             surface
         }
     };
@@ -292,6 +309,17 @@ mod text_imp {
                     }
                 });
             }
+            // The scale depends on the heights of all texts.
+            for adjustment in [&self.paired_adjustment_1, &self.paired_adjustment_2] {
+                if let Some(adjustment) = &*adjustment.borrow() {
+                    let weak = self.obj().downgrade();
+                    adjustment.connect_changed(move |_| {
+                        if let Some(obj) = weak.upgrade() {
+                            obj.queue_draw();
+                        }
+                    });
+                }
+            }
         }
 
         fn dispose(&self) {
@@ -346,10 +374,23 @@ mod text_imp {
             if own > 0.0 { own / own.max(paired) } else { 1.0 }
         }
 
+        fn is_measured(&self) -> bool {
+            self.textview.borrow().as_ref().is_none_or(is_text_measured)
+        }
+
         fn areas_by_tag(&self) -> TaggedAreas {
             let mut areas = TaggedAreas::new();
             let Some(view) = self.textview.borrow().clone() else { return areas };
             let Some(buffer) = view.buffer() else { return areas };
+            if !is_text_measured(&view) {
+                // Assume equal heights until they are known.
+                let count = f64::from(buffer.line_count());
+                for chunk in &*self.chunks.borrow() {
+                    let area = (chunk.start_a as f64 / count, chunk.end_a as f64 / count);
+                    add_area(&mut areas, chunk.tag.as_str(), area);
+                }
+                return areas;
+            }
             let (y, height) = view.line_yrange(&buffer.end_iter());
             let max_y = f64::from(y + height);
             for chunk in &*self.chunks.borrow() {

@@ -51,7 +51,7 @@ mod imp {
         window_state: SavedWindowState,
         /// Close the window when the tabs that are being saved are done.
         should_close: Cell<bool>,
-        idle: RefCell<Option<glib::SourceId>>,
+        idle: RefCell<Option<(glib::SourceId, glib::Priority)>>,
         pub scheduler: Scheduler,
         settings_handlers: RefCell<Vec<glib::SignalHandlerId>>,
     }
@@ -126,7 +126,7 @@ mod imp {
             for handler in self.settings_handlers.take() {
                 meld_settings().disconnect(handler);
             }
-            if let Some(idle) = self.idle.take() {
+            if let Some((idle, _)) = self.idle.take() {
                 idle.remove();
             }
             self.scheduler.close();
@@ -272,6 +272,7 @@ mod imp {
 
         fn on_scheduler_runnable(&self) {
             if self.idle.borrow().is_some() {
+                self.start_idle();
                 return;
             }
             // The spinner would cause a lot of traffic with X11 forwarding.
@@ -283,12 +284,32 @@ mod imp {
             if let Some(stop) = self.action("stop") {
                 stop.set_enabled(true);
             }
+            self.start_idle();
+        }
+
+        /// Run the tasks when nothing with a higher priority is to be done.
+        fn start_idle(&self) {
+            // Below events and drawing, but above measuring lines (GTK_TEXT_VIEW_PRIORITY_VALIDATE)
+            let urgent: glib::Priority = unsafe { glib::translate::from_glib(122) };
+            let is_urgent = |page: &gtk::Widget| {
+                let doc = page.dynamic_cast_ref::<MeldDoc>().map(|d| d.implementation());
+                doc.filter(|d| d.is_urgent())
+                    .and_then(|d| d.base())
+                    .is_some_and(|b| b.scheduler.tasks_pending())
+            };
+            let is_urgent = self.notebook.children().iter().any(is_urgent);
+            let priority = if is_urgent { urgent } else { glib::Priority::DEFAULT_IDLE };
+            if self.idle.borrow().as_ref().is_some_and(|(_, current)| *current == priority) {
+                return;
+            }
             let weak = self.obj().downgrade();
-            let source = glib::idle_add_local(move || match weak.upgrade() {
+            let source = glib::idle_add_local_full(priority, move || match weak.upgrade() {
                 Some(window) => window.imp().on_idle(),
                 None => glib::ControlFlow::Break,
             });
-            self.idle.replace(Some(source));
+            if let Some((old, _)) = self.idle.replace(Some((source, priority))) {
+                old.remove();
+            }
         }
 
         fn on_idle(&self) -> glib::ControlFlow {
@@ -296,6 +317,7 @@ mod imp {
                 self.spinner.set_tooltip_text(Some(&text));
             }
             if self.scheduler.tasks_pending() {
+                self.start_idle();
                 return glib::ControlFlow::Continue;
             }
             self.spinner.stop();

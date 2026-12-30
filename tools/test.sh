@@ -9,7 +9,7 @@ trap 'rm -rf "$out"' EXIT
 packages=()
 for p in "$@"; do packages+=(-p "$p"); done
 [ $# = 0 ] && packages=(--workspace)
-nice -n 10 cargo test --no-run -j 6 "${packages[@]}" --message-format=json 2>"$out/err" >"$out/build"
+nice -n 10 taskset -c "0-$(($(nproc --all) > 2 ? $(nproc --all) - 3 : 0))" cargo test --no-run -j 6 "${packages[@]}" --message-format=json 2>"$out/err" >"$out/build"
 python3 - "$out/build" >"$out/tests" <<'PY' || { grep -E "^error" "$out/err"; exit 1; }
 import json, os, sys
 seen, failed, finished = set(), False, False

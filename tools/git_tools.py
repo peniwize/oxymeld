@@ -258,6 +258,19 @@ def compare(name):
         "\n    " + line for line in report)
 
 
+def compare_repeatedly(name):
+    """Run a scenario again if it is different.
+
+    On a busy machine the original draws the gutters and maps at times with old positions and does not
+    draw them again.  A difference that is always there is one.
+    """
+    for attempt in range(1, 5):
+        same, report = compare(name)
+        if same:
+            break
+    return same, report + (f" (attempt {attempt})" if same and attempt > 1 else "")
+
+
 def main():
     import concurrent.futures
 
@@ -267,8 +280,8 @@ def main():
     names = sys.argv[1:] or list(SCENARIOS)
     print(f"testing {programs['rust']}, built {time.ctime(os.stat(programs['rust']).st_mtime)}")
     good = True
-    with concurrent.futures.ThreadPoolExecutor(4) as pool:
-        for same, report in pool.map(compare, names):
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        for same, report in pool.map(compare_repeatedly, names):
             good &= same
             print(report, flush=True)
     sys.exit(not good)

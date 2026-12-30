@@ -235,6 +235,10 @@ mod imp {
             Some(&self.base)
         }
 
+        fn is_urgent(&self) -> bool {
+            true
+        }
+
         fn toolbar_actions(&self) -> Option<gtk::Widget> {
             self.toolbar.get().map(|t| t.0.clone())
         }
@@ -384,6 +388,13 @@ mod imp {
                 scrolled.vadjustment().connect_value_changed(move |_| {
                     if let Some(obj) = weak.upgrade() {
                         guard(|| obj.sync_vscroll(pane));
+                    }
+                });
+                // GTK may measure lines, or find that they have changed, after the last drawing.
+                let weak = obj.downgrade();
+                scrolled.vadjustment().connect_changed(move |_| {
+                    if let Some(obj) = weak.upgrade() {
+                        obj.redraw_between_panes();
                     }
                 });
                 let weak = obj.downgrade();
