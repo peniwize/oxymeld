@@ -38,7 +38,7 @@ fn spin(doc: &FileDiff) {
     }
 }
 
-fn tagged(buffer: &gtk::TextBuffer, name: &str) -> String {
+fn tagged(buffer: &gtk::TextBuffer, name: &str) -> Vec<i32> {
     let tag = buffer.tag_table().unwrap().lookup(name).unwrap();
     let mut place = buffer.start_iter();
     let mut out = Vec::new();
@@ -48,7 +48,15 @@ fn tagged(buffer: &gtk::TextBuffer, name: &str) -> String {
     while place.forward_to_tag_toggle(Some(&tag)) {
         out.push(place.offset());
     }
-    format!("{out:?}")
+    out
+}
+
+/// The offsets of dimmed characters, except those of line ends, where it is not visible.
+fn dimmed(buffer: &gtk::TextBuffer, text: &str) -> Vec<i32> {
+    let text: Vec<char> = text.chars().collect();
+    let toggles = tagged(buffer, "dimmed");
+    let ranges = toggles.chunks_exact(2).flat_map(|range| range[0]..range[1]);
+    ranges.filter(|&i| !matches!(text[i as usize], '\r' | '\n')).collect()
 }
 
 fn messages(widget: &gtk::Widget, found: &mut Vec<Vec<String>>) {
@@ -74,7 +82,7 @@ fn show(doc: &FileDiff, folder: &str) -> Vec<String> {
         let cursor = buffer.iter_at_offset(buffer.cursor_position());
         let view = doc.view(i);
         out.push(format!(
-            "pane {i} {} {} {} {} {} {} {} {}",
+            "pane {i} {} {} {} {} {} {} {:?} {:?}",
             buffer.is_modified() as i32,
             view.is_editable() as i32,
             cursor.line(),
@@ -82,7 +90,7 @@ fn show(doc: &FileDiff, folder: &str) -> Vec<String> {
             buffer.has_selection() as i32,
             view.is_focus() as i32,
             tagged(buffer.upcast_ref(), "inline"),
-            tagged(buffer.upcast_ref(), "dimmed"),
+            dimmed(buffer.upcast_ref(), &text),
         ));
     }
     let (changes, cursor) = doc.comparison_state();
@@ -196,6 +204,27 @@ fn check(output: &str, folder: &Path) -> Result<usize, String> {
     doc.set_files(&files, &[]);
     while !doc.implementation().base().unwrap().scheduler.tasks_pending() {
         gtk::main_iteration_do(false);
+    }
+    if std::env::var_os("LEAK").is_some() {
+        for stage in ["new", "shown"] {
+            let window = gtk::Window::new(gtk::WindowType::Toplevel);
+            let doc = FileDiff::new(contents.len(), mode);
+            let weak = doc.downgrade();
+            window.add(&doc);
+            if stage == "shown" {
+                doc.show();
+                window.show();
+                spin(&doc);
+            }
+            window.remove(&doc);
+            eprintln!("{stage}: {} references", doc.ref_count());
+            drop(doc);
+            unsafe { window.destroy() };
+            for _ in 0..50 {
+                gtk::main_iteration_do(false);
+            }
+            eprintln!("{stage}: alive {}", weak.upgrade().is_some());
+        }
     }
     let mut history = Vec::new();
     let mut result = Ok(steps.len());

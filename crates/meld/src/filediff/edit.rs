@@ -2,7 +2,7 @@
 
 use super::{FileDiff, MSG_SYNCPOINTS};
 use crate::actiongutter::ChunkAction;
-use crate::bufferlines::split_lines;
+use crate::bufferlines::LineTexts;
 use crate::misc::error_dialog;
 use crate::sourceview::AnimationType;
 use gtk::prelude::*;
@@ -13,21 +13,20 @@ use meld_core::matchers::merge::{merge_2_files, merge_3_files};
 use meld_core::matchers::myers::DiffChunk;
 
 /// The texts of several buffers, to read their lines.
-pub(super) struct Texts(Vec<String>);
+pub(super) struct Texts(Vec<LineTexts>);
 
 impl Texts {
     pub(super) fn new(doc: &FileDiff) -> Self {
-        let text = |pane| {
+        let read = |pane| {
             let buffer = doc.buffer(pane);
-            let (start, end) = buffer.bounds();
-            buffer.text(&start, &end, false).map(String::from).unwrap_or_default()
+            LineTexts::read(&buffer, 0..buffer.line_count() as usize)
         };
-        Texts(doc.panes().map(text).collect())
+        Texts(doc.panes().map(read).collect())
     }
 
     /// Call `f` with a function that returns a line of a pane.
     pub(super) fn with_lines<R>(&self, f: impl FnOnce(&dyn Fn(usize, i64) -> String) -> R) -> R {
-        let lines: Vec<Vec<&str>> = self.0.iter().map(|t| split_lines(t).collect()).collect();
+        let lines: Vec<Vec<&str>> = self.0.iter().map(LineTexts::as_strs).collect();
         f(&|pane, line| lines[pane].get(line as usize).copied().unwrap_or_default().to_owned())
     }
 }
@@ -228,8 +227,10 @@ impl FileDiff {
     pub(super) fn remove_sync_point(&self) {
         let Some(pane) = self.focused_pane() else { return };
         if let Some(cursor) = self.buffer(pane).get_insert() {
-            self.syncpoints().borrow_mut().remove(pane, &cursor);
-            self.refresh_sync_points();
+            let removed = self.syncpoints().borrow_mut().remove(pane, &cursor);
+            if removed {
+                self.refresh_sync_points();
+            }
         }
     }
 

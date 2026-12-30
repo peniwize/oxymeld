@@ -26,7 +26,7 @@ use crate::sourceview::{MeldSourceMap, MeldSourceView};
 use crate::template::{self, child, guard, TemplateCallbacks};
 use crate::ui::filebutton::MeldFileButton;
 use crate::ui::findbar::FindBar;
-use crate::ui::gtkutil::attach_menu;
+use crate::ui::gtkutil::{attach_menu, property_action};
 use crate::ui::msgarea::MsgAreaController;
 use crate::ui::pathlabel::PathLabel;
 use crate::ui::statusbar::MeldStatusBar;
@@ -500,7 +500,7 @@ mod imp {
 
             let actions = &self.base.view_action_group;
             for property in ["show-overview-map", "lock-scrolling"] {
-                actions.add_action(&gio::PropertyAction::new(property, obj, property));
+                actions.add_action(&property_action(obj, property));
             }
 
             type Action = fn(&super::FileDiff);

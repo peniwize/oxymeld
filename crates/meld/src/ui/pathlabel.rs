@@ -64,7 +64,10 @@ mod imp {
             obj.drag_dest_set(gtk::DestDefaults::ALL, &[], gdk::DragAction::COPY);
             obj.drag_dest_add_uri_targets();
 
-            self.update_label();
+            // A template can have set another text, which stays until there is a file.
+            if ButtonExt::label(&*obj).is_none() {
+                self.update_label();
+            }
             obj.connect_path_label_notify(|obj| obj.imp().update_label());
             obj.connect_custom_label_notify(|obj| obj.imp().update_label());
             obj.connect_gfile_notify(|obj| {

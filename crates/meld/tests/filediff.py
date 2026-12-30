@@ -109,6 +109,13 @@ def tagged(buf, name):
     return out
 
 
+def dimmed(buf):
+    """The offsets of dimmed characters, except those of line ends, where it is not visible"""
+    text, toggles = buf.get_text(*buf.get_bounds(), False), tagged(buf, "dimmed")
+    return [i for start, end in zip(toggles[::2], toggles[1::2]) for i in range(start, end)
+            if text[i] not in "\r\n"]
+
+
 def messages(widget, found):
     if type(widget).__name__ == "MsgAreaController":
         found.append([])
@@ -125,7 +132,7 @@ def show():
         cursor = buf.get_iter_at_mark(buf.get_insert())
         print("pane", i, int(buf.get_modified()), int(doc.textview[i].get_editable()),
               cursor.get_line(), cursor.get_line_offset(), int(buf.get_has_selection()),
-              int(doc.textview[i].is_focus()), tagged(buf, "inline"), tagged(buf, "dimmed"))
+              int(doc.textview[i].is_focus()), tagged(buf, "inline"), dimmed(buf))
     changes = [[[c.tag, *c[1:]] if c else None for c in pair]
                for pair in doc.linediffer.all_changes()]
     print("changes", json.dumps(changes))
@@ -227,6 +234,14 @@ for _ in range(count):
         op = ("action", rng.choice(RARE))
         if op[1] in ("swap-2-panes", "revert") and modified:
             continue
+    if op[0] == "action" and doc._get_focused_pane() == -1 and op[1].startswith(
+            ("next-pane", "previous-pane", "merge-all-", "file-push", "file-pull", "file-copy")):
+        continue  # The original uses the last pane instead.
+    if op[1] == "remove-sync-point":
+        focused = doc._get_focused_pane()
+        cursor = doc.textbuffer[focused].get_insert()
+        if doc.syncpoints.action(focused, lambda: cursor).name != "DELETE":
+            continue  # Not in the menu then; the original would remove another point.
     emit(*op)
     run(*op)
     if op[0] == "action" and op[1] in ("save", "save-all", "swap-2-panes", "revert"):

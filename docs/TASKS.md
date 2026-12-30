@@ -15,7 +15,8 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] meld-vc: version control back ends (48 tests against the original on real repositories)
   - Fixed on purpose: Darcs and CVS repositories are recognised (the original's checks always fail)
   - Kept: the original's assignment of the sides of Subversion conflicts, although it looks wrong
-- [ ] BufferLines, Syncpoints, copy2/copytree, unified diff
+- [x] BufferLines, Syncpoints (covered by tests/filediff.rs), unified diff (400 random cases equal to difflib)
+- [~] copy2/copytree (folder agent)
 
 ## Phase 3: GUI foundation (`crates/meld`)
 - [x] Resources in the binary, template signal handlers, subclassing of GtkSourceView (tests/foundation.rs)
@@ -28,11 +29,17 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] tools/compare.py: same input to both programs in sandboxes, pictures compared pixel by pixel
 - [x] Main window, new comparison tab, menus (compared: start, two tabs, menu)
 - [~] Application and command line (compared: parsing; to do: errors, second instance, exit status)
-- [~] Preferences, image comparison (agent)
+- [x] Preferences, image comparison, external programs (tests/preferences.rs, external.rs, images.rs)
 
 ## Phase 4: file comparison
-- [~] Shared widgets: file button, path label, message area, link map, chunk map, diff grid
-- [ ] filediff, action gutter, line numbers, find bar, status bar, selectors, patch dialog, BufferLines, Syncpoints
+- [x] Shared widgets: file button, path label, message area, link map, chunk map, diff grid, gutter, find bar,
+      status bar, selectors (pictures equal in tools/compare.py scenarios)
+- [x] filediff: tests/filediff.rs does the same random operations in both versions (texts, changes,
+      highlighting, actions, messages; also that a closed comparison is freed)
+- [~] Patch dialog: written, not compared yet
+- [ ] Pictures still to compare: patch dialog, copy menu of the gutter, external file change, link map wheel,
+      dragging the chunk map, drag and drop, blank pane, right-to-left, translations
+- [ ] Put the picture scenarios into a script that can be repeated
 
 ## Phase 5: other views
 - [~] tree, cell renderers, folder comparison (agent)

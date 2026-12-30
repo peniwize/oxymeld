@@ -33,6 +33,12 @@
 * CSS names: meld-file-diff, meld-folder-diff, meld-vc-view, meld-find-bar, link-map, action-gutter;
   `meld.css` binds keys to the action signals `move-diff(int)` and `activate-secondary()`.
 
+* Lines of a GtkTextBuffer are not always where its text would be split: "\\r" and "\\n" inserted one by one are two
+  line ends, and a "\\r" whose "\\n" was deleted is none.  `bufferlines::LineTexts` checks this.  [tests/filediff.rs]
+* `GPropertyAction` owns its object, so a document with one is never freed (the original has this leak).  Use
+  `ui::gtkutil::property_action`.
+* Without a focused pane the original acts on pane -1, i.e. the last of three.  Here nothing happens.
+
 ## Performance baseline
 * 200k lines / 3k edits, matcher only: Python 0.27 s, 91 MB; Rust 0.03 s, 24 MB.  Python's matcher is not the
   bottleneck for sparse differences, so measure loading/filtering/drawing before optimising.

@@ -189,6 +189,9 @@ impl FileDiff {
     /// Read lines that have changed, at most `max_lines` of each pane.  Returns whether all have
     /// been read.
     fn update_lines(&self, max_lines: usize) -> bool {
+        if self.num_panes() < 2 {
+            return true;
+        }
         let filters: Vec<Regex> = {
             let filters = self.imp().text_filters.borrow();
             filters.iter().filter(|f| f.active).filter_map(|f| f.filter.clone()).collect()

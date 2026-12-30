@@ -199,10 +199,13 @@ impl FileDiff {
     }
 
     pub(super) fn move_to_pane(&self, offset: i32) {
-        let Some(pane) = self.focused_pane() else { return };
         let count = self.num_panes() as i32;
-        let new_pane = (pane as i32 + offset).rem_euclid(count) as usize;
         let cursor = self.imp().cursor.get();
+        // Without a pane that has the focus, "next" is the first one, as in the original.
+        let focused = self.focused_pane();
+        let from = focused.map_or(-1, |p| p as i32);
+        let new_pane = (from + offset).rem_euclid(count) as usize;
+        let Some(pane) = focused.or(cursor.pane) else { return };
         let line = i64::from(cursor.line.unwrap_or(0));
         let new_line = self.corresponding_line(cursor.chunk, line, pane, new_pane);
         self.move_cursor(new_pane, new_line as i32, true);

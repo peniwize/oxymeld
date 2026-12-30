@@ -57,3 +57,7 @@ harness = false
 [[test]]
 name = "filediff"
 harness = false
+
+[[test]]
+name = "folders"
+harness = false

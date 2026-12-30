@@ -49,7 +49,8 @@ impl<P: Clone> Syncpoints<P> {
     }
 
     /// Remove the point on the line of `cursor`.
-    pub fn remove(&mut self, pane: usize, cursor: &P) {
+    /// Returns whether there was a point to remove.
+    pub fn remove(&mut self, pane: usize, cursor: &P) -> bool {
         let line = (self.line)(pane, cursor);
         let index = self.points[pane].iter().position(|p| (self.line)(pane, p) == line);
         match (self.pane_state(pane), index) {
@@ -57,11 +58,12 @@ impl<P: Clone> Syncpoints<P> {
                 for points in &mut self.points {
                     points.remove(index);
                 }
+                true
             }
             (PaneState::Dangling, _) => {
-                self.points[pane].pop();
+                self.points[pane].pop().is_some()
             }
-            _ => {}
+            _ => false,
         }
     }
 

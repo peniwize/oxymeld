@@ -2,7 +2,7 @@
 
 use glib::translate::*;
 use gtk::prelude::*;
-use gtk::{glib, pango};
+use gtk::{gio, glib, pango};
 
 /// Deprecated in GTK, but it is what Meld uses.
 pub fn override_font(widget: &impl IsA<gtk::Widget>, font: &pango::FontDescription) {
@@ -99,4 +99,26 @@ glib::wrapper! {
     match fn {
         type_ => || gtk::ffi::gtk_alignment_get_type(),
     }
+}
+
+/// An action that shows and switches a boolean property, like `GPropertyAction`, which however
+/// owns the object: together with an object that owns its actions, neither would ever be freed.
+pub fn property_action(object: &impl IsA<glib::Object>, property: &'static str) -> gio::SimpleAction {
+    let object: &glib::Object = object.upcast_ref();
+    let state = object.property::<bool>(property);
+    let action = gio::SimpleAction::new_stateful(property, None, &state.to_variant());
+    let weak = object.downgrade();
+    // Without a handler for "activate", that asks for the opposite state.
+    action.connect_change_state(move |_, state| {
+        if let (Some(object), Some(state)) = (weak.upgrade(), state.and_then(|s| s.get::<bool>())) {
+            object.set_property(property, state);
+        }
+    });
+    let weak = action.downgrade();
+    object.connect_notify_local(Some(property), move |object, _| {
+        if let Some(action) = weak.upgrade() {
+            action.set_state(&object.property::<bool>(property).to_variant());
+        }
+    });
+    action
 }

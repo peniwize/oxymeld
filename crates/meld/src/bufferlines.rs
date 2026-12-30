@@ -84,6 +84,70 @@ pub fn split_lines(text: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The text of one line, without the line end.
+pub fn line_text(buffer: &impl IsA<gtk::TextBuffer>, line: i32) -> glib::GString {
+    let start = buffer.iter_at_line(line);
+    let mut end = start;
+    if !end.ends_line() {
+        end.forward_to_line_end();
+    }
+    buffer.text(&start, &end, false).unwrap_or_default()
+}
+
+/// The text of some lines of a buffer.
+pub enum LineTexts {
+    /// The lines are where [`split_lines`] finds them.
+    Text(glib::GString, usize),
+    /// They are not: GtkTextBuffer keeps "\r" and "\n" as two line ends if they were inserted one
+    /// by one, and ignores a "\r" if the "\n" after it was deleted.
+    Lines(Vec<glib::GString>),
+}
+
+impl LineTexts {
+    pub fn read(buffer: &impl IsA<gtk::TextBuffer>, lines: Range<usize>) -> Self {
+        let from = buffer.iter_at_line(lines.start as i32);
+        let has_next = lines.end < buffer.line_count() as usize;
+        let to = if has_next {
+            buffer.iter_at_line(lines.end as i32)
+        } else {
+            buffer.end_iter()
+        };
+        let text = buffer.text(&from, &to, false).unwrap_or_default();
+        if !text.as_bytes().contains(&b'\r') || Self::is_split_equally(&text, from, lines.len(), has_next) {
+            LineTexts::Text(text, lines.len())
+        } else {
+            LineTexts::Lines(lines.map(|line| line_text(buffer, line as i32)).collect())
+        }
+    }
+
+    fn is_split_equally(text: &str, mut place: gtk::TextIter, count: usize, has_next: bool) -> bool {
+        let start_of = |line: &str| line.as_ptr() as usize - text.as_ptr() as usize;
+        let mut starts = split_lines(text).map(start_of).skip(1);
+        let mut start = 0;
+        for i in 0..count {
+            // The last line of a buffer has no line end, although it can contain a "\r".
+            let is_last = i + 1 == count && !has_next;
+            let end = match starts.next() {
+                Some(_) if is_last => return false,
+                end => end.unwrap_or(text.len()),
+            };
+            if place.bytes_in_line() as usize != end - start {
+                return false;
+            }
+            start = end;
+            place.forward_line();
+        }
+        true
+    }
+
+    pub fn as_strs(&self) -> Vec<&str> {
+        match self {
+            LineTexts::Text(text, count) => split_lines(text).take(*count).collect(),
+            LineTexts::Lines(lines) => lines.iter().map(|l| l.as_str()).collect(),
+        }
+    }
+}
+
 impl BufferLines {
     pub fn new(buffer: &MeldBuffer) -> Rc<Self> {
         let lines = Rc::new(BufferLines { buffer: buffer.clone(), state: RefCell::default() });
@@ -114,15 +178,6 @@ impl BufferLines {
         self.state.borrow_mut().clear(self.buffer.line_count() as usize);
     }
 
-    fn line_text(&self, line: i32) -> glib::GString {
-        let start = self.buffer.iter_at_line(line);
-        let mut end = start;
-        if !end.ends_line() {
-            end.forward_to_line_end();
-        }
-        self.buffer.text(&start, &end, false).unwrap_or_default()
-    }
-
     /// The hashes of the lines, as of the last complete update.
     pub fn keys(&self) -> Ref<'_, [LineKey]> {
         Ref::map(self.state.borrow(), |s| &s.keys[..])
@@ -144,23 +199,14 @@ impl BufferLines {
         if start < end {
             let from = self.buffer.iter_at_line(start as i32);
             let to = self.buffer.iter_at_line_or_eof(end as i32);
-            let text = self.buffer.text(&from, &to, false).unwrap_or_default();
+            let texts = LineTexts::read(&self.buffer, start..end);
             let table = self.buffer.tag_table();
             let dimmed = table.and_then(|t| t.lookup("dimmed"));
             if let Some(dimmed) = &dimmed {
                 self.buffer.remove_tag(dimmed, &from, &to);
             }
-            let has_next = end < count;
-            let mut lines: Vec<&str> = split_lines(&text).collect();
-            let single_lines: Vec<glib::GString>;
-            if lines.len() == end - start + usize::from(has_next) {
-                lines.truncate(end - start);
-            } else {
-                // GtkTextBuffer keeps "\r" and "\n" separate if they were inserted one by one.
-                single_lines = (start..end).map(|line| self.line_text(line as i32)).collect();
-                lines = single_lines.iter().map(|l| l.as_str()).collect();
-            }
-            let keys: Vec<LineKey> = lines
+            let keys: Vec<LineKey> = texts
+                .as_strs()
                 .into_iter()
                 .enumerate()
                 .map(|(i, line)| {
