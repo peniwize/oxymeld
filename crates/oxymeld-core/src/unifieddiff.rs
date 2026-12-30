@@ -270,6 +270,7 @@ mod tests {
     fn same_as_python() {
         const SCRIPT: &str = "
 import difflib, sys
+sys.stdout.reconfigure(newline='\\n')
 texts = [t.splitlines(True) for t in sys.stdin.read().split('\\x01')]
 for i in range(0, len(texts), 2):
     sys.stdout.write(''.join(difflib.unified_diff(texts[i], texts[i + 1], 'a', 'b')) + '\\x01')

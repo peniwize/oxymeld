@@ -31,7 +31,7 @@ GTK and Meld.
   is different on Linux, macOS and Windows
 * `crates/oxymeld-vc`: version control systems
 * `crates/pyre`: Python's regular expressions, for text filters
-* `packaging`: packages for Ubuntu, Fedora and Flatpak
+* `packaging`: packages for Ubuntu, Fedora and Flatpak, and the installer for Windows
 * `reference`: Meld 3.24.1
 
 Types keep the names that they have in Meld, such as `MeldWindow`, so that the two are easy to compare.
@@ -50,3 +50,7 @@ put pictures side by side in `target/compare`, which are to be looked at:
 
 They use a copy of the installed Meld in which only the name is changed (`tools/original.py`).  `OXYMELD` is the program to
 test, by default `target/debug/oxymeld`.  All programs with windows run in `tools/headless.sh`, isolated from the desktop.
+
+On Windows, `tools/test_windows.sh` runs the tests that need neither Meld nor Unix, in the UCRT64 environment of
+[MSYS2](https://www.msys2.org/); the packages that it needs are listed in `packaging/windows/build.sh`, plus
+`mingw-w64-ucrt-x86_64-python-gobject`.

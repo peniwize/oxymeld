@@ -231,7 +231,8 @@ mod tests {
         ];
         for (parent, child, expected) in cases {
             let [parent, child] = [parent, child].map(gio::File::for_path);
-            assert_eq!(format_parent_relative_path(&parent, &child).as_deref(), Ok(expected));
+            let expected = expected.replace('/', std::path::MAIN_SEPARATOR_STR);
+            assert_eq!(format_parent_relative_path(&parent, &child), Ok(expected));
         }
         let root = gio::File::for_path("/");
         assert!(format_parent_relative_path(&root, &root).is_err());

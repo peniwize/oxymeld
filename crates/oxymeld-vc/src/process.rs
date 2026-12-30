@@ -177,7 +177,8 @@ mod tests {
         let args = argv!["bash", "-c", script];
         run_with_limit(&args, dir.as_os_str(), Duration::from_millis(500)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
-        assert!(dir.join("stopped").exists());
+        // Windows cannot ask a program to stop, only end it.
+        assert_ne!(dir.join("stopped").exists(), platform::WINDOWS_NAMES);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
