@@ -26,7 +26,6 @@ gi.require_version("GtkSource", "4")
 from gi.repository import Gdk, Gio, Gtk, GtkSource  # noqa: E402
 
 sys.path.insert(0, sys.argv[1])
-out = sys.argv[2]
 Gio.resources_register(Gio.resource_load("/usr/share/meld/org.gnome.Meld.gresource"))
 manager = GtkSource.StyleSchemeManager.get_default()
 manager.append_search_path("/usr/share/meld/styles")
@@ -51,7 +50,10 @@ view.chunk_iter = lambda b: [c for c in CHUNKS if c[2] >= b[0] and c[1] <= b[1]]
 view.current_chunk_check = lambda c: c[1] == 1
 buf = view.get_buffer()
 buf.set_text("".join(f"line {i}\tä {'long text ' * (i % 13)}\n" for i in range(40)))
-scrolled = Gtk.ScrolledWindow()
+# Neither scroll bars nor the cursor at the places whose colours are compared
+view.set_cursor_visible(False)
+scrolled = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.EXTERNAL,
+                              vscrollbar_policy=Gtk.PolicyType.EXTERNAL)
 scrolled.add(view)
 source_map = MeldSourceMap()
 source_map.set_view(view)
@@ -65,16 +67,42 @@ window.show_all()
 
 
 def shot(name):
+    """Print the colours at some places of each line that is completely visible."""
     end = time.monotonic() + 0.4
     while time.monotonic() < end:
         Gtk.main_iteration_do(False)
         time.sleep(0.001)
-    gdk_window = window.get_window()
-    pixbuf = Gdk.pixbuf_get_from_window(gdk_window, 0, 0, 500, 400)
-    pixbuf.savev(f"{out}/{name}.png", "png", [], [])
-    print(name, view.get_bottom_margin(), view.line_height, view.props.wrap_mode_bool,
-          view.get_wrap_mode().value_nick, view.get_tab_width(), view.is_focus(),
-          source_map.get_allocated_width())
+    print("state", name, view.props.wrap_mode_bool, view.get_wrap_mode().value_nick,
+          view.get_tab_width(), view.is_focus())
+    pixbuf = Gdk.pixbuf_get_from_window(window.get_window(), 0, 0, 500, 400)
+    pixbuf.savev(f"{sys.argv[2]}/{name}-original.png", "png", [], [])
+    pixels, stride, channels = pixbuf.get_pixels(), pixbuf.get_rowstride(), pixbuf.get_n_channels()
+
+    def show(line, place, x, y):
+        x, y = view.translate_coordinates(window, *view.buffer_to_window_coords(
+            Gtk.TextWindowType.WIDGET, x, y))
+        start = y * stride + x * channels
+        print("colour", name, line, place, *pixels[start:start + 3])
+
+    shown = view.get_visible_rect()
+    for line in range(buf.get_line_count()):
+        it = buf.get_iter_at_line(line)
+        y, height = view.get_line_yrange(it)
+        if y < shown.y or y + height > shown.y + shown.height:
+            continue
+        end = it.copy()
+        end.forward_to_line_end()
+        right = shown.x + shown.width - 2
+        for place, x in ("left", shown.x + 1), ("right", right):
+            if place == "right" and view.get_iter_location(end).x >= right:
+                continue  # There can be a letter.
+            show(line, place + "-top", x, y)
+            show(line, place, x, y + height // 2)
+            show(line, place + "-bottom", x, y + height - 1)
+        it.forward_find_char(lambda c, _: c == "\t", None, None)
+        place = view.get_iter_location(it)
+        if place.width and place.x > shown.x:
+            show(line, "tab", place.x + place.width // 2, y + 2)
 
 
 view.grab_focus()

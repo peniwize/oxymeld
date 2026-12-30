@@ -22,6 +22,7 @@ pub fn init() {
         eprintln!("Run the GUI tests with tools/test.sh meld");
         std::process::exit(1);
     }
+    sourceview5::init();
     // While a dialog disappears, the window behind it does not get the focus.
     gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
 }

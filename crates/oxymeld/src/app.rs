@@ -62,6 +62,8 @@ mod imp {
     impl ApplicationImpl for MeldApp {
         fn startup(&self) {
             self.parent_startup();
+            // Loads its style sheet, too.
+            sourceview5::init();
             let obj = self.obj();
             accelerators::register_accels(&*obj);
             let add = |name: &str, f: fn(&super::MeldApp)| {

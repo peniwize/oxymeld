@@ -14,211 +14,160 @@
 // You should have received a copy of the GNU General Public License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-//! Tests the document interface, the notebook and the saved window state.
+//! Tests the tabs of the window, what it shows for the current one, and its saved size.
 
 mod common;
 
-use gtk::glib::translate::ToGlibPtrMut;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib};
-use oxymeld::melddoc::{ComparisonState, DocBase, DocImpl, DocWindow, MeldDoc, MeldDocExt};
-use oxymeld::ui::notebook::MeldNotebook;
-use oxymeld::ui::notebooklabel::NotebookLabel;
-use oxymeld::windowstate::SavedWindowState;
-use std::cell::RefCell;
-use std::rc::Rc;
+use adw::prelude::*;
+use common::{all, run_events, wait_until};
+use gtk::{gio, glib};
+use oxymeld::filediff::FileDiff;
+use oxymeld::melddoc::{MeldDoc, MeldDocExt};
+use oxymeld::window::MeldWindow;
+use oxymeld::{settings, style};
+use std::path::Path;
 
-mod doc {
-    use super::*;
-
-    #[derive(Default)]
-    pub struct Doc {
-        pub base: DocBase,
-        pub log: RefCell<Vec<String>>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for Doc {
-        const NAME: &'static str = "TestDoc";
-        type Type = super::Doc;
-        type ParentType = gtk::Box;
-        type Interfaces = (MeldDoc,);
-
-        fn class_init(class: &mut Self::Class) {
-            class.set_css_name("meld-file-diff");
-        }
-    }
-    impl ObjectImpl for Doc {}
-    impl WidgetImpl for Doc {}
-    impl ContainerImpl for Doc {}
-    impl BoxImpl for Doc {}
-
-    impl DocImpl for Doc {
-        fn base(&self) -> Option<&DocBase> {
-            Some(&self.base)
-        }
-        fn next_diff(&self, direction: gdk::ScrollDirection) {
-            self.log.borrow_mut().push(format!("{direction:?}"));
-        }
-        fn filter_visibility(&self) -> (bool, bool, bool) {
-            (true, false, true)
-        }
-    }
+fn activate(window: &MeldWindow, action: &str) {
+    WidgetExt::activate_action(window, action, None).unwrap();
 }
 
-glib::wrapper! {
-    pub struct Doc(ObjectSubclass<doc::Doc>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
-        @implements MeldDoc;
+/// The names of the filter menus that are shown.
+fn filters(window: &MeldWindow) -> Vec<String> {
+    let buttons = all::<gtk::MenuButton>(window).into_iter();
+    let labels = buttons.filter_map(|b| b.label()).map(String::from);
+    labels.filter(|label| label.ends_with("Filters")).collect()
 }
 
-struct Window(gtk::Window, RefCell<Vec<String>>);
-
-impl DocWindow for Window {
-    fn widget(&self) -> gtk::Widget {
-        self.0.clone().upcast()
-    }
-    fn set_filter_visibility(&self, text: bool, folder: bool, vc: bool) {
-        self.1.borrow_mut().push(format!("{text} {folder} {vc}"));
-    }
-    fn set_conflict_visibility(&self, visible: bool) {
-        self.1.borrow_mut().push(format!("{visible}"));
-    }
+fn is_busy(window: &MeldWindow) -> bool {
+    window.lookup_action("stop").unwrap().is_enabled()
 }
 
-fn run_events() {
-    let end = std::time::Instant::now() + std::time::Duration::from_millis(200);
-    while std::time::Instant::now() < end {
-        gtk::main_iteration_do(false);
+/// The tabs, and what the window shows for them.
+fn tabs(window: &MeldWindow, dir: &Path) {
+    let file = |name: &str| Some(gio::File::for_path(dir.join(name)));
+    let title = || window.title().unwrap().to_string();
+    assert_eq!((title(), filters(window)), ("Oxymeld".to_owned(), vec![]));
+    assert!(!window.has_pages());
+
+    let first = window.append_filediff(&[file("one/a"), file("two/a")], &[], None, None);
+    wait_until(|| !is_busy(window));
+    let first_title = title();
+    assert_eq!(first_title, "[one] a — [two] a");
+    // Several comparisons that are opened do not hide the first one, nor change the title.
+    let second = window.append_filediff(&[file("one/b"), file("two/a")], &[], None, None);
+    let folders = window.append_dirdiff(&[file("one"), file("two")], false);
+    wait_until(|| !is_busy(window));
+    assert_eq!(window.current_page().unwrap(), first.clone().upcast::<MeldDoc>());
+    assert_eq!((title(), filters(window)), (first_title.clone(), vec!["Text Filters".to_owned()]));
+
+    // The page to choose files is shown at once, and has no actions.
+    assert!(WidgetExt::activate_action(window, "view.refresh", None).is_ok());
+    let chooser = window.append_new_comparison();
+    assert_eq!(window.current_page().unwrap(), chooser.clone().upcast::<MeldDoc>());
+    assert_eq!(title(), "New comparison");
+    assert!(filters(window).is_empty());
+    assert!(WidgetExt::activate_action(window, "view.refresh", None).is_err());
+
+    window.show_page(&folders);
+    assert_eq!(filters(window), ["File Filters"]);
+    assert!(title().starts_with("one"), "{}", title());
+    folders.emit_label_changed("new", Some("a <tip>"));
+    assert_eq!(title(), "new");
+    first.emit_label_changed("other", None);
+    assert_eq!(title(), "new");
+
+    let pages = [first.clone().upcast(), second.upcast(), folders.clone().upcast()];
+    let pages: Vec<MeldDoc> = pages.into_iter().chain([chooser.clone().upcast()]).collect();
+    let order = || -> Vec<usize> {
+        let position = |page| pages.iter().position(|p| *p == page).unwrap();
+        window.pages().into_iter().map(position).collect()
+    };
+    for (action, expected) in [
+        ("win.move-tab-left", [0, 2, 1, 3]),
+        ("win.move-tab-left", [2, 0, 1, 3]),
+        ("win.move-tab-left", [2, 0, 1, 3]),
+        ("win.move-tab-right", [0, 2, 1, 3]),
+        ("win.move-tab-right", [0, 1, 2, 3]),
+        ("win.move-tab-right", [0, 1, 3, 2]),
+        ("win.move-tab-right", [0, 1, 3, 2]),
+    ] {
+        activate(window, action);
+        assert_eq!(order(), expected, "{action}");
+        assert_eq!(window.current_page().as_ref(), Some(&pages[2]));
     }
+
+    // Tasks are stopped, also those of tabs that are not shown.
+    activate(window, "view.refresh");
+    assert!(is_busy(window));
+    activate(window, "win.stop");
+    let imp = folders.implementation();
+    assert!(!imp.base().unwrap().scheduler.tasks_pending());
+    wait_until(|| !is_busy(window));
+
+    // A comparison that is opened from another one is shown.
+    let vc = window.append_vcview(file("one").as_ref(), false);
+    assert_eq!(window.current_page().unwrap(), vc.upcast::<MeldDoc>());
+    assert_eq!(filters(window), ["Version Filters"]);
+    wait_until(|| !is_busy(window));
+    for (action, expected) in [("win.close", 4), ("win.close-tab", 3)] {
+        activate(window, action);
+        wait_until(|| window.pages().len() == expected);
+    }
+    window.show_page(&first);
+    assert_eq!(title(), "other");
 }
 
-/// Activate the key binding of a widget, as pressing the key would do.
-fn press(
-    widget: &impl IsA<gtk::Widget>,
-    key: gdk::keys::Key,
-    modifiers: gdk::ModifierType,
-) -> bool {
-    let widget = widget.as_ref();
-    let keymap = gdk::Keymap::for_display(&widget.display()).unwrap();
-    let code = keymap.entries_for_keyval(*key)[0].keycode();
-    let mut event = gdk::Event::new(gdk::EventType::KeyPress);
-    unsafe {
-        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
-        (*raw).key.window = glib::translate::IntoGlibPtr::into_glib_ptr(widget.window().unwrap());
-        (*raw).key.keyval = *key;
-        (*raw).key.hardware_keycode = code as u16;
-        (*raw).key.state = glib::translate::IntoGlib::into_glib(modifiers);
-    }
-    unsafe {
-        let raw: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
-        gtk::ffi::gtk_bindings_activate_event(widget.as_ptr() as *mut _, raw as *mut _) != 0
-    }
+/// A file that has been saved in one tab is compared again in the others.
+fn saving(window: &MeldWindow, dir: &Path) {
+    let file = |name: &str| Some(gio::File::for_path(dir.join(name)));
+    let folders = window.append_dirdiff(&[file("one"), file("two")], false);
+    let doc = window.append_filediff(&[file("one/a"), file("two/a")], &[], None, None);
+    let doc: FileDiff = doc.downcast().unwrap();
+    window.show_page(&doc);
+    wait_until(|| !is_busy(window));
+    let states = || {
+        let root = folders.store().root().unwrap();
+        let row = root.children().find(|row| row.path(0).is_some_and(|p| p == *dir.join("one/a")));
+        row.unwrap().state(1).unwrap()
+    };
+    assert_eq!(states(), oxymeld_vc::State::Modified);
+    let buffer = doc.buffer(0);
+    // The line end at the end of the file is not in the buffer.
+    buffer.set_text("2");
+    assert!(doc.view(0).grab_focus());
+    activate(window, "view.save");
+    wait_until(|| !is_busy(window) && !buffer.is_modified());
+    wait_until(|| states() == oxymeld_vc::State::Normal);
 }
 
 fn main() {
     common::init();
     oxymeld::register_resources().unwrap();
-    let provider = gtk::CssProvider::new();
-    provider.load_from_resource("/io/github/peniwize/Oxymeld/meld.css");
-    gtk::StyleContext::add_provider_for_screen(
-        &gdk::Screen::default().unwrap(),
-        &provider,
-        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-    );
-
-    let notebook: MeldNotebook = glib::Object::new();
-    let titles = Rc::new(RefCell::new(Vec::new()));
-    let log = titles.clone();
-    notebook.connect_local("page-label-changed", false, move |args| {
-        log.borrow_mut().push(args[1].get::<String>().unwrap());
-        None
-    });
-    let docs: Vec<Doc> = (0..3).map(|_| glib::Object::new()).collect();
-    for (i, doc) in docs.iter().enumerate() {
-        doc.show();
-        notebook.append_page(doc, Some(&NotebookLabel::new("", || {})));
-        assert_eq!(notebook.shows_tabs(), i > 0);
-        doc.emit_label_changed(&format!("doc {i}"), (i == 1).then_some("tip"));
+    style::add_search_path();
+    settings::create_settings().unwrap();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tabs");
+    for (name, text) in [("one/a", "1\n"), ("one/b", "1\n"), ("two/a", "2\n"), ("two/b", "1\n")] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
-    // Only the current page determines the title of the window.
-    assert_eq!(*titles.borrow(), ["doc 0"]);
-    let label = notebook.tab_label(&docs[1]).and_downcast::<NotebookLabel>().unwrap();
-    assert_eq!(
-        (label.label_text(), label.tooltip_text().unwrap().to_string()),
-        ("doc 1".into(), "tip".into())
-    );
+    let window = MeldWindow::default();
+    window.present();
+    run_events(100);
+    tabs(&window, &dir);
+    saving(&window, &dir);
 
-    let window = Window(gtk::Window::new(gtk::WindowType::Toplevel), RefCell::default());
-    window.0.add(&notebook);
-    window.0.show_all();
-    run_events();
-
-    let alt = gdk::ModifierType::MOD1_MASK;
-    assert!(press(&notebook, gdk::keys::constants::_3, alt));
-    assert_eq!(notebook.current_page(), Some(2));
-    let order = || -> Vec<_> { docs.iter().map(|d| notebook.page_num(d).unwrap()).collect() };
-    let popup = notebook.action_group("popup").unwrap();
-    for (action, expected) in [
-        ("tabmoveleft", [0, 2, 1]),
-        ("tabmoveleft", [1, 2, 0]),
-        ("tabmoveleft", [1, 2, 0]),
-        ("tabmoveright", [0, 2, 1]),
-        ("tabmoveright", [0, 1, 2]),
-        ("tabmoveright", [0, 1, 2]),
-    ] {
-        popup.activate_action(action, None);
-        assert_eq!(order(), expected, "{action}");
-    }
-
-    // Through the interface, as the main window does it
-    let doc = notebook.nth_page(Some(2)).and_downcast::<MeldDoc>().unwrap();
-    assert!(press(&docs[2], gdk::keys::constants::Down, alt));
-    assert!(press(&docs[2], gdk::keys::constants::Up, alt));
-    assert_eq!(*docs[2].imp().log.borrow(), ["Down", "Up"]);
-    doc.container_switch_in(&window);
-    assert_eq!(*window.1.borrow(), ["true false true", "false"]);
-    let action = gio::SimpleAction::new_stateful("x", None, &false.to_variant());
-    docs[2].imp().base.view_action_group.add_action(&action);
-    assert!(window.0.action_group("view").is_some());
-    docs[2].imp().base.set_action_state("x", true);
-    assert_eq!(docs[2].imp().base.action_state("x"), Some(true));
-    doc.container_switch_out(&window);
-    assert!(window.0.action_group("view").is_none());
-
-    let states = Rc::new(RefCell::new(Vec::new()));
-    let log = states.clone();
-    doc.connect_local("tab-state-changed", false, move |args| {
-        log.borrow_mut().push((args[1].get::<i32>().unwrap(), args[2].get::<i32>().unwrap()));
-        None
-    });
-    doc.set_state(ComparisonState::Closing);
-    doc.set_state(ComparisonState::Closing);
-    doc.set_state(ComparisonState::Normal);
-    assert_eq!(*states.borrow(), [(0, 1), (1, 0)]);
-    docs[2].imp().base.scheduler.add_once(|| unreachable!());
-    doc.action_stop();
-    assert!(!docs[2].imp().base.scheduler.tasks_pending());
-
-    for doc in &docs {
-        notebook.remove_page(notebook.page_num(doc));
-        doc.emit_label_changed("removed", None);
-    }
-    assert!(!notebook.shows_tabs());
-    assert!(!titles.borrow().iter().any(|t| t == "removed"));
-
-    // The size of a window is that of the one before.
-    let first = gtk::Window::new(gtk::WindowType::Toplevel);
-    let state = SavedWindowState::default();
-    state.bind(&first);
-    first.show_all();
-    first.resize(431, 287);
-    run_events();
-    assert_eq!((state.width(), state.height()), (431, 287));
-    let second = gtk::Window::new(gtk::WindowType::Toplevel);
-    let state = SavedWindowState::default();
-    state.bind(&second);
-    assert_eq!(second.default_size(), (431, 287));
+    // The next window has the size of this one.
+    window.set_default_size(731, 587);
+    run_events(200);
+    let pages: Vec<_> = window.pages().iter().map(MeldDoc::downgrade).collect();
+    assert!(pages.len() > 3);
+    let weak = window.downgrade();
+    assert!(glib::MainContext::default().block_on(window.close_all()));
+    drop(window);
+    run_events(200);
+    assert!(weak.upgrade().is_none(), "the window is still there");
+    assert!(pages.iter().all(|page| page.upgrade().is_none()), "a document is still there");
+    assert_eq!(MeldWindow::default().default_size(), (731, 587));
     println!("tabs: ok");
 }

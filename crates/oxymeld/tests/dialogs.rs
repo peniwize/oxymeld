@@ -21,13 +21,16 @@ mod common;
 use adw::prelude::*;
 use common::wait_until;
 use gtk::{gdk, gio, glib};
+use oxymeld::dirdiff::DirDiff;
 use oxymeld::filediff::FileDiff;
 use oxymeld::melddoc::{MeldDoc, MeldDocExt};
 use oxymeld::patchdialog::PatchDialog;
+use oxymeld::recent::recent_comparisons;
 use oxymeld::sourceview::CommitMessageSourceView;
 use oxymeld::ui::filebutton::MeldFileButton;
 use oxymeld::ui::historyentry::history;
 use oxymeld::ui::vcdialogs::{ask_commit, ask_push};
+use oxymeld::vcview::VcView;
 use oxymeld::window::MeldWindow;
 use oxymeld::{misc, settings, style};
 use std::cell::RefCell;
@@ -102,6 +105,40 @@ fn current_diff(window: &MeldWindow) -> FileDiff {
     window.current_page().and_downcast().expect("a comparison of files")
 }
 
+/// Compare folders, and one with its repository, and find that in the list of recent ones.
+fn folder_comparisons(window: &MeldWindow, files: &[std::path::PathBuf; 3]) {
+    let folder = files[0].parent().unwrap();
+    for (kind, count, expected) in
+        [("Folder", 2, DirDiff::static_type()), ("Version control", 1, VcView::static_type())]
+    {
+        let page = window.append_new_comparison();
+        button::<gtk::ToggleButton>(&page, kind).set_active(true);
+        let choosers = find::<MeldFileButton>(&page);
+        drop_file(window, &choosers[0], &files[0]);
+        assert!(choosers[0].file().is_none(), "a file is no folder");
+        for chooser in &choosers[..count] {
+            drop_file(window, chooser, folder);
+        }
+        click(&page, "Compare");
+        let doc = window.current_page().unwrap();
+        assert_eq!(doc.type_(), expected);
+        let comparison = doc.implementation().comparison().unwrap();
+        let paths: Vec<_> = comparison.1.iter().flatten().filter_map(|f| f.path()).collect();
+        assert_eq!(paths, vec![folder; count]);
+        wait_until(|| window.pages().len() == 2);
+
+        let (_, uri) = recent_comparisons().names().into_iter().next().unwrap();
+        let (kind, files) = recent_comparisons().read(&uri).unwrap();
+        assert!(kind == comparison.0 && files.len() == count, "{kind:?}");
+        let again = window.append_recent(&uri).unwrap();
+        assert_eq!(again.type_(), expected);
+        for doc in [doc, again] {
+            glib::MainContext::default().block_on(doc.implementation().on_delete_event());
+        }
+        wait_until(|| window.pages().len() == 1);
+    }
+}
+
 fn new_comparisons(window: &MeldWindow, files: &[std::path::PathBuf; 3]) {
     let page = window.append_new_comparison();
     let created = Rc::new(RefCell::new(Vec::new()));
@@ -150,6 +187,8 @@ fn new_comparisons(window: &MeldWindow, files: &[std::path::PathBuf; 3]) {
     wait_until(|| shows(0, &files[1]));
     drop_file(window, doc.view(0), &files[0]);
     wait_until(|| shows(0, &files[0]));
+
+    folder_comparisons(window, files);
 
     let page = window.append_new_comparison();
     button::<gtk::ToggleButton>(&page, "File").set_active(true);

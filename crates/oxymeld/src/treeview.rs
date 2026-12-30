@@ -533,6 +533,10 @@ impl FileTree {
     fn scroll_to(&self, row: &TreeRow, flags: gtk::ListScrollFlags) {
         let Some(position) = self.store().and_then(|store| store.reveal(row)) else { return };
         self.0.cursor.replace(Some(row.clone()));
+        // The folder that has just been collapsed does not get the cursor any more.
+        if let Some(folder) = self.0.hidden.borrow_mut().as_mut() {
+            *folder = None;
+        }
         self.0.view.scroll_to(position, None, flags, None);
     }
 

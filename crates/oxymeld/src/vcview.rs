@@ -83,6 +83,15 @@ const MAX_MESSAGES: usize = 64;
 
 type Runner<'a> = oxymeld_vc::Runner<'a>;
 
+/// What the columns after the name show.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub enum Detail {
+    Location,
+    Status,
+    Extra,
+}
+
 /// The widgets of the view.
 struct Widgets {
     vcs: gtk::DropDown,
@@ -156,18 +165,14 @@ impl Widgets {
             .build();
 
         let tree = FileTree::new(&tr("Name"), 0);
-        let weak = doc.downgrade();
-        let location = text_column(&tr("Location"), 0.0, move |label, row| {
-            let location = weak.upgrade().and_then(|doc| doc.imp().location.borrow().clone());
-            let folder = location.and_then(|location| folder_below(&row.pane(0), &location));
-            label.set_text(&folder.unwrap_or_default());
-        });
-        let status = text_column(&tr("Status"), 0.0, |label, row| {
-            let state = row.state(0).filter(|_| row.path(0).is_some());
-            label.set_markup(&state.map(State::label).unwrap_or_default());
-        });
-        let extra = text_column(&tr("Extra"), 0.0, |label, row| label.set_text(&row.remarks()));
-        for column in [location, status, extra] {
+        let details = [Detail::Location, Detail::Status, Detail::Extra];
+        for (title, detail) in ["Location", "Status", "Extra"].into_iter().zip(details) {
+            let weak = doc.downgrade();
+            let column = text_column(&tr(title), 0.0, move |label, row| {
+                if let Some(doc) = weak.upgrade() {
+                    label.set_markup(&doc.detail(row, detail));
+                }
+            });
             tree.view().append_column(&column);
         }
 
@@ -275,6 +280,7 @@ mod imp {
         /// Files for which the user has requested a comparison
         pub(super) to_compare: RefCell<VecDeque<PathBuf>>,
         pub(super) is_comparing: Cell<bool>,
+        pub(super) is_deleting: Cell<bool>,
 
         pub(super) near: NearChanges,
     }
@@ -518,11 +524,48 @@ impl VcView {
         self.imp().store.get().expect("set by the constructor")
     }
 
+    /// The text of a cell, as markup
+    #[doc(hidden)]
+    pub fn detail(&self, row: &TreeRow, detail: Detail) -> String {
+        match detail {
+            Detail::Location => {
+                let location = self.imp().location.borrow().clone();
+                let folder = location.and_then(|location| folder_below(&row.pane(0), &location));
+                markup_escape_text(&folder.unwrap_or_default()).into()
+            }
+            Detail::Status => {
+                let state = row.state(0).filter(|_| row.path(0).is_some());
+                state.map(State::label).unwrap_or_default()
+            }
+            Detail::Extra => markup_escape_text(&row.remarks()).into(),
+        }
+    }
+
+    /// The version control systems, and whether each can be used here
+    #[doc(hidden)]
+    pub fn systems(&self) -> Vec<(String, bool)> {
+        let list = self.widgets().vcs.model();
+        let candidates = list.iter().flat_map(|list| list.iter::<glib::BoxedAnyObject>().flatten());
+        candidates
+            .map(|candidate| {
+                let candidate = candidate.borrow::<Candidate>();
+                (candidate.label.clone(), candidate.vc.is_some())
+            })
+            .collect()
+    }
+
+    /// Whether files are being deleted
+    #[doc(hidden)]
+    pub fn is_busy(&self) -> bool {
+        self.imp().is_deleting.get()
+    }
+
     fn widgets(&self) -> &Widgets {
         self.imp().widgets.get().expect("set by the constructor")
     }
 
-    fn tree(&self) -> &FileTree {
+    #[doc(hidden)]
+    pub fn tree(&self) -> &FileTree {
         &self.widgets().tree
     }
 
@@ -902,7 +945,8 @@ impl VcView {
         let Some(vc) = self.vc() else { return };
         let selection = self.selection();
         let is_root = |path: &Option<OsString>| path.as_deref() == Some(vc.root().as_os_str());
-        let can_delete = !selection.is_empty() && !selection.iter().any(|(p, _)| is_root(p));
+        let can_delete =
+            !self.is_busy() && !selection.is_empty() && !selection.iter().any(|(p, _)| is_root(p));
         let states: Vec<_> = selection
             .into_iter()
             .map(|(path, state)| (PathBuf::from(path.unwrap_or_default()), state))
@@ -1153,6 +1197,8 @@ impl VcView {
 
     async fn delete_selected(self) {
         let files = self.selected_files();
+        self.imp().is_deleting.set(true);
+        self.update_actions();
         for path in &files {
             let file = gio::File::for_path(path);
             if let Err(error) = trash_or_confirm(&file, Some(&self)).await {
@@ -1161,6 +1207,8 @@ impl VcView {
                 show_error(Some(&self), &title, &markup_escape_text(&error)).await;
             }
         }
+        self.imp().is_deleting.set(false);
+        self.update_actions();
         if !files.is_empty() {
             self.refresh_partial(&common_folder(&files));
         }

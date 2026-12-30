@@ -26,13 +26,15 @@
 
 mod common;
 
-use gtk::prelude::*;
-use gtk::{gio, glib, ResponseType, TreeIter, TreePath};
+use adw::prelude::*;
+use common::{all, colour, handle_events, show, unescape};
+use gtk::{gio, glib};
 use oxymeld::melddoc::{DiffRequest, MeldDocExt};
-use oxymeld::treehelpers::next_sibling;
-use oxymeld::ui::vcdialogs::CommitDialog;
-use oxymeld::vcview::VcView;
-use oxymeld::{settings, style, tree::DiffTreeStore};
+use oxymeld::tree::{Colours, TreeRow};
+use oxymeld::ui::historyentry::history;
+use oxymeld::ui::pathlabel::PathLabel;
+use oxymeld::vcview::{Detail, VcView};
+use oxymeld::{settings, style};
 use std::cell::{Cell, RefCell};
 use std::fmt::{Display, Write};
 use std::os::unix::fs::MetadataExt;
@@ -56,35 +58,12 @@ const MESSAGES: [&str; 8] = [
 /// How many cases one Python process has to do.
 const PORTION: u32 = 5;
 
-fn walk<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>, out: &mut Vec<W>) {
-    if !widget.is_visible() {
-    } else if let Some(found) = widget.dynamic_cast_ref::<W>() {
-        out.push(found.clone());
-    } else if let Some(container) = widget.dynamic_cast_ref::<gtk::Container>() {
-        container.forall(|w| walk(w, out));
-    }
-}
-
-fn all<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> Vec<W> {
-    let mut out = Vec::new();
-    walk(widget, &mut out);
-    out
-}
-
-fn show<T: Display>(value: Option<T>) -> String {
-    value.map_or("None".to_owned(), |v| v.to_string())
-}
-
 fn boolean(value: bool) -> &'static str {
     if value {
         "True"
     } else {
         "False"
     }
-}
-
-fn rgba(value: Option<gtk::gdk::RGBA>) -> String {
-    show(value.map(|c| c.to_str()))
 }
 
 struct Log {
@@ -113,102 +92,118 @@ impl Log {
 
 /// Answer dialogs, alternately in different ways.
 fn answer(log: &Rc<Log>) -> glib::SourceId {
-    let (log, count) = (log.clone(), Cell::new(0));
+    let (log, count, waited) = (log.clone(), Cell::new(0), Cell::new(0));
     glib::timeout_add_local(Duration::from_millis(10), move || {
         for window in gtk::Window::list_toplevels() {
-            let Ok(dialog) = window.downcast::<gtk::Dialog>() else { continue };
-            if !dialog.is_visible() {
+            let Ok(window) = window.downcast::<adw::Window>() else { continue };
+            let Some(dialog) = window.visible_dialog() else { continue };
+            // The message gets the focus as soon as the dialog is shown.
+            if dialog.focus().is_some_and(|w| !w.is_focus()) && waited.get() < 100 {
+                waited.set(waited.get() + 1);
                 continue;
             }
+            waited.set(0);
             count.set(count.get() + 1);
             let count = count.get();
-            if let Some(dialog) = dialog.downcast_ref::<gtk::MessageDialog>() {
-                let mut secondary = show(dialog.secondary_text());
-                // The original escapes the wrong one of the two texts.
-                for (entity, char) in [
-                    ("&lt;", "<"),
-                    ("&gt;", ">"),
-                    ("&quot;", "\""),
-                    ("&apos;", "'"),
-                    ("&amp;", "&"),
-                ] {
-                    secondary = secondary.replace(entity, char);
-                }
-                log.print(format!("dialog {} | {secondary}", show(dialog.text())));
-            } else {
-                assert!(dialog.is::<CommitDialog>());
-                for label in all::<gtk::Label>(&dialog) {
-                    log.print(format!("label {}", label.text()));
-                }
-                let combo = all::<gtk::ComboBox>(&dialog).remove(0);
-                let model = combo.model().unwrap();
-                let rows = std::iter::successors(model.iter_first(), |r| next_sibling(&model, r));
-                let rows: Vec<_> = rows
-                    .map(|row| {
-                        let text = |column| model.value(&row, column).get::<String>().unwrap();
-                        format!("({}, {})", pyre::repr_str(&text(0)), pyre::repr_str(&text(1)))
-                    })
-                    .collect();
-                let active = combo.active().map_or(-1, |i| i as i32);
-                log.print(format!("history [{}] {active}", rows.join(", ")));
-                let view = all::<gtk::TextView>(&dialog).remove(0);
-                let buffer = view.buffer().unwrap();
-                let text = || buffer.property::<String>("text");
-                log.print(format!("prefill {} {}", text(), buffer.cursor_position()));
-                log.print(format!(
-                    "view {} {} {} {}",
-                    boolean(view.property("show-right-margin")),
-                    view.property::<u32>("right-margin-position"),
-                    view.pango_context().font_description().unwrap().to_str(),
-                    boolean(view.is_focus()),
-                ));
-                if count % 5 == 4 && !rows.is_empty() {
-                    combo.set_active(Some((count % rows.len()) as u32));
-                } else if text().is_empty() || count % 2 == 1 {
-                    buffer.set_text(MESSAGES[count % MESSAGES.len()]);
-                }
-                log.print(format!("message {}", text()));
-            }
             let cancel = count % 5 == 2;
-            dialog.response(if cancel { ResponseType::Cancel } else { ResponseType::Ok });
+            if let Some(dialog) = dialog.downcast_ref::<adw::AlertDialog>() {
+                let body = unescape(&dialog.body());
+                log.print(format!("dialog {} | {body}", show(dialog.heading())));
+                // An error message can only be closed.
+                let yes = ["delete", "push", "remove"].into_iter().find(|r| dialog.has_response(r));
+                let answer = yes.filter(|_| !cancel).unwrap_or("cancel");
+                dialog.emit_by_name::<()>("response", &[&answer]);
+                dialog.force_close();
+            } else {
+                answer_commit(&log, &dialog, count);
+                let label = if cancel { "_Cancel" } else { "Co_mmit" };
+                let buttons = all::<gtk::Button>(&dialog);
+                let button = buttons.iter().find(|b| b.label().is_some_and(|l| l == label));
+                button.unwrap().emit_clicked();
+            }
             break;
         }
         glib::ControlFlow::Continue
     })
 }
 
+/// Show what the dialog for a commit contains, and write a message or choose an old one.
+fn answer_commit(log: &Log, dialog: &adw::Dialog, count: usize) {
+    for label in all::<gtk::Label>(dialog).iter().filter(|l| l.text().starts_with("(in ")) {
+        log.print(format!("files {}", label.text()));
+    }
+    let messages = history("commit-messages");
+    let quoted: Vec<_> = messages.iter().map(|text| pyre::repr_str(text)).collect();
+    log.print(format!("history [{}]", quoted.join(", ")));
+    let view = all::<sourceview5::View>(dialog).remove(0);
+    let buffer = view.buffer();
+    let text = || buffer.property::<String>("text");
+    log.print(format!("prefill {} {}", text(), buffer.cursor_position()));
+    // GTK 4 gives the size in pixels.
+    let mut font = view.pango_context().font_description().unwrap();
+    if font.is_size_absolute() {
+        font.set_size((f64::from(font.size()) * 0.75).round() as i32);
+    }
+    log.print(format!(
+        "view {} {} {} {}",
+        boolean(view.property("show-right-margin")),
+        view.property::<u32>("right-margin-position"),
+        font.to_str(),
+        boolean(view.is_focus()),
+    ));
+    let button = all::<gtk::MenuButton>(dialog).remove(0);
+    assert_eq!(button.is_sensitive(), !messages.is_empty());
+    if count % 5 == 4 && !messages.is_empty() {
+        let popover = button.popover().unwrap();
+        popover.popup();
+        let list = find::<gtk::ListView>(&popover);
+        list.emit_by_name::<()>("activate", &[&((count % messages.len()) as u32)]);
+    } else if text().is_empty() || count % 2 == 1 {
+        buffer.set_text(MESSAGES[count % MESSAGES.len()]);
+    }
+    log.print(format!("message {}", text()));
+}
+
 struct Side {
     log: Rc<Log>,
-    window: gtk::Window,
+    window: adw::Window,
     doc: VcView,
-    view: gtk::TreeView,
     console: gtk::TextView,
-    systems: gtk::ComboBox,
+    systems: gtk::DropDown,
     status: String,
     /// The last conflict that was opened
     conflict: Rc<RefCell<Option<PathBuf>>>,
 }
 
-fn find<W: IsA<gtk::Widget>>(doc: &VcView, name: &str) -> W {
-    fn visit(widget: &gtk::Widget, name: &str, out: &mut Option<gtk::Widget>) {
-        if widget.buildable_name().is_some_and(|n| n == name) {
-            *out = Some(widget.clone());
-        } else if let Some(container) = widget.downcast_ref::<gtk::Container>() {
-            container.forall(|w| visit(w, name, out));
+/// The first widget of a type, also if it is not visible.
+fn find<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> W {
+    fn visit<W: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<W> {
+        if let Some(found) = widget.downcast_ref::<W>() {
+            return Some(found.clone());
         }
+        let children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+        children.into_iter().find_map(|child| visit(&child))
     }
-    let mut out = None;
-    visit(doc.upcast_ref(), name, &mut out);
-    out.unwrap().downcast().unwrap()
+    visit(widget.upcast_ref()).unwrap()
+}
+
+fn place(row: &TreeRow) -> String {
+    row.place().iter().map(u32::to_string).collect::<Vec<_>>().join(":")
+}
+
+/// A row and all rows in it.
+fn collect(row: Option<TreeRow>, rows: &mut Vec<TreeRow>) {
+    let Some(row) = row else { return };
+    rows.push(row.clone());
+    row.children().for_each(|child| collect(Some(child), rows));
 }
 
 impl Side {
     fn open(log: &Rc<Log>, status: &str, place: &str) -> Side {
-        let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_default_size(900, 600);
+        let window = adw::Window::builder().default_width(900).default_height(600).build();
         let doc = VcView::new();
-        window.add(&doc);
-        window.show();
+        window.set_content(Some(&doc));
+        window.present();
         let conflict = Rc::new(RefCell::new(None));
         let (l, c) = (log.clone(), conflict.clone());
         doc.connect_local("create-diff", false, move |args| {
@@ -223,9 +218,8 @@ impl Side {
         });
         let side = Side {
             log: log.clone(),
-            view: find(&doc, "treeview"),
-            console: find(&doc, "consoleview"),
-            systems: find(&doc, "combobox_vcs"),
+            console: find(&doc),
+            systems: find(&doc),
             status: status.to_owned(),
             window,
             doc,
@@ -240,11 +234,14 @@ impl Side {
         let imp = self.doc.implementation();
         let scheduler = &imp.base().unwrap().scheduler;
         loop {
-            while gtk::events_pending() {
-                gtk::main_iteration();
-            }
+            handle_events();
             if !scheduler.tasks_pending() {
-                return;
+                if !self.doc.is_busy() && self.window.visible_dialog().is_none() {
+                    return;
+                }
+                // Wait for the answer to a dialog.
+                glib::MainContext::default().iteration(true);
+                continue;
             }
             let start = Instant::now();
             scheduler.iteration();
@@ -253,49 +250,29 @@ impl Side {
         }
     }
 
-    fn visible_rows(&self) -> Vec<TreePath> {
+    fn rows(&self) -> Vec<TreeRow> {
         let mut rows = Vec::new();
-        self.visit(&mut |path, _| {
-            let mut parent = path.clone();
-            let mut is_visible = true;
-            while is_visible && parent.up() && parent.depth() > 0 {
-                is_visible = self.view.row_expanded(&parent);
-            }
-            if is_visible {
-                rows.push(path.clone());
-            }
-        });
+        collect(self.doc.store().root(), &mut rows);
         rows
     }
 
-    fn visit(&self, f: &mut impl FnMut(&TreePath, &TreeIter)) {
-        fn visit(
-            model: &DiffTreeStore,
-            row: Option<TreeIter>,
-            f: &mut impl FnMut(&TreePath, &TreeIter),
-        ) {
-            for row in std::iter::successors(row, |row| next_sibling(model, row)) {
-                f(&model.path(&row).unwrap(), &row);
-                visit(model, model.iter_children(Some(&row)), f);
-            }
-        }
-        let model = self.doc.model();
-        visit(model, model.iter_first(), f);
-    }
-
     fn act(&self, op: &str, args: &[&str]) {
+        // Nothing can be done behind a dialog.
+        while self.window.visible_dialog().is_some() {
+            glib::MainContext::default().iteration(true);
+        }
         let imp = self.doc.implementation();
         let base = imp.base().unwrap();
-        let model = self.doc.model();
+        let tree = self.doc.tree();
         match op {
             "select" => {
-                let rows = self.visible_rows();
-                self.view.grab_focus();
-                self.view.selection().unselect_all();
+                let rows: Vec<TreeRow> = self.doc.store().visible_rows().collect();
                 let chosen = args.iter().map(|i| &rows[i.parse::<usize>().unwrap() % rows.len()]);
-                let none = None::<&gtk::TreeViewColumn>;
-                TreeViewExt::set_cursor(&self.view, chosen.clone().next().unwrap(), none, false);
-                chosen.for_each(|path| self.view.selection().select_path(path));
+                let chosen: Vec<_> = chosen.cloned().collect();
+                tree.unselect_all();
+                tree.set_cursor(&chosen[0]);
+                assert!(tree.view().grab_focus() && tree.is_focused());
+                tree.select(&chosen);
             }
             "action" => base.view_action_group.activate_action(args[0], None),
             "location" => {
@@ -303,9 +280,8 @@ impl Side {
                 self.doc.set_location(Some(Path::new(&place)));
             }
             "touch" => {
-                for path in self.view.selection().selected_rows().0 {
-                    let path = model.value_path(&model.iter(&path).unwrap(), 0);
-                    let Some(file) = path.map(PathBuf::from) else { continue };
+                for row in tree.selected() {
+                    let Some(file) = row.path(0).map(PathBuf::from) else { continue };
                     // With one system active, the data of another looks like ordinary files.
                     let metadata = [".git", ".hg", ".bzr", ".svn", "CVS", "_darcs"];
                     if file.iter().any(|name| metadata.iter().any(|m| name == *m)) {
@@ -323,8 +299,8 @@ impl Side {
                 base.scheduler.add_once(move || doc.upgrade().unwrap().auto_compare());
             }
             "activate" => {
-                if let Some(path) = TreeViewExt::cursor(&self.view).0 {
-                    self.view.row_activated(&path, &self.view.column(0).unwrap());
+                if let Some(row) = tree.cursor() {
+                    tree.activate(&row);
                 }
             }
             "labels" => imp.set_labels(&["first", "second"].map(str::to_owned)),
@@ -338,17 +314,13 @@ impl Side {
                 }
             }
             "system" => {
-                let list = self.systems.model().unwrap();
-                let rows = std::iter::successors(list.iter_first(), |r| next_sibling(&list, r));
-                let usable: Vec<u32> = (0..)
-                    .zip(rows)
-                    .filter(|(_, row)| list.value(row, 2).get::<bool>().unwrap())
-                    .map(|(i, _)| i)
-                    .collect();
+                let systems = (0..).zip(self.doc.systems());
+                let usable: Vec<u32> =
+                    systems.filter(|(_, (_, is_usable))| *is_usable).map(|(i, _)| i).collect();
                 // None if this has been stopped before it was known
-                let Some(active) = self.systems.active() else { return };
-                let active = usable.iter().position(|i| *i == active).unwrap();
-                self.systems.set_active(Some(usable[(active + 1) % usable.len()]));
+                let active = usable.iter().position(|i| *i == self.systems.selected());
+                let Some(active) = active else { return };
+                self.systems.set_selected(usable[(active + 1) % usable.len()]);
             }
             _ => unreachable!("{op}"),
         }
@@ -364,41 +336,40 @@ impl Side {
             let state = group.action_state(&name).map(|s| s.print(false)).unwrap_or_default();
             print(format!("action {name} {} {state}", group.is_action_enabled(&name) as i32));
         }
-        let mut line = format!("cursor {} selected", show(TreeViewExt::cursor(&self.view).0));
-        for path in self.view.selection().selected_rows().0 {
-            let _ = write!(line, " {path}");
+        let store = self.doc.store();
+        let tree = self.doc.tree();
+        let mut line = format!("cursor {} selected", show(tree.cursor().as_ref().map(place)));
+        for row in tree.selected() {
+            let _ = write!(line, " {}", place(&row));
         }
         line += " expanded";
-        self.view.map_expanded_rows(|_, path| {
-            let _ = write!(line, " {path}");
-        });
+        let rows = self.rows();
+        for row in rows.iter().filter(|row| row.has_children() && store.is_expanded(row)) {
+            let _ = write!(line, " {}", place(row));
+        }
         print(line);
         for file in imp.comparison().unwrap().1 {
             print(format!("comparison {}", file.unwrap().path().unwrap().display()));
         }
         let filters = settings::settings().strv("vc-status-filters");
         print(format!("filters {}", filters.join(Some(" "))).trim_end().to_owned());
-        let label: oxymeld::ui::pathlabel::PathLabel = find(&self.doc, "filelabel");
+        let label: PathLabel = find(&self.doc);
         let file = label.gfile().unwrap().path().unwrap();
         let custom = label.property::<Option<String>>("custom-label");
         print(format!("name {} {}", file.display(), custom.unwrap_or_default()));
 
-        let list = self.systems.model().unwrap();
-        let active = self.systems.active().unwrap();
+        let active = self.systems.selected();
         let mut line = format!("systems {active} {}", show(self.systems.tooltip_text()));
-        for row in std::iter::successors(list.iter_first(), |row| next_sibling(&list, row)) {
-            let is_usable = boolean(list.value(&row, 2).get().unwrap());
-            let _ = write!(line, " {}={is_usable}", list.value(&row, 0).get::<String>().unwrap());
+        for (name, is_usable) in self.doc.systems() {
+            let _ = write!(line, " {name}={}", boolean(is_usable));
         }
         print(line);
-
-        let model = self.doc.model();
-        self.visit(&mut |path, row| {
-            let file = model.value_path(row, 0).map(|p| p.to_str().unwrap().to_owned());
-            let state = show(model.state(row, 0).map(|s| s as i32));
-            print(format!("row {path} {} {state} {}", show(file), cells(&self.view, model, row)));
-        });
-        let console: gtk::Widget = find(&self.doc, "console_vbox");
+        for row in &rows {
+            let file = row.path(0).map(|p| p.to_str().unwrap().to_owned());
+            let state = show(row.state(0).map(|s| s as i32));
+            print(format!("row {} {} {state} {}", place(row), show(file), cells(&self.doc, row)));
+        }
+        let console = self.console.ancestor(gtk::Box::static_type()).unwrap();
         print(format!("console {}", boolean(console.is_visible())));
         self.dump_console();
         let history = std::fs::read_to_string(glib::user_config_dir().join("oxymeld/history.ini"));
@@ -414,13 +385,13 @@ impl Side {
     }
 
     fn dump_console(&self) {
-        let buffer = self.console.buffer().unwrap();
+        let buffer = self.console.buffer();
         let mut start = buffer.start_iter();
         while !start.is_end() {
             let mut end = start;
             end.forward_to_tag_toggle(None::<&gtk::TextTag>);
             let tags = start.tags().into_iter().map(|tag| show(tag.name()));
-            let text = buffer.text(&start, &end, true).unwrap();
+            let text = buffer.text(&start, &end, true);
             self.log.print(format!("text {} {text}", tags.collect::<Vec<_>>().join(" ")));
             start = end;
         }
@@ -429,39 +400,39 @@ impl Side {
 
     /// Close the view, which must be freed then.
     fn close(self) {
-        self.doc.implementation().on_delete_event();
+        while self.window.visible_dialog().is_some() || self.doc.is_busy() {
+            glib::MainContext::default().iteration(true);
+        }
+        glib::MainContext::default().block_on(self.doc.implementation().on_delete_event());
         let weak = self.doc.downgrade();
-        unsafe { self.window.destroy() };
+        self.window.set_content(None::<&gtk::Widget>);
+        self.window.destroy();
         drop(self);
-        while gtk::events_pending() {
-            gtk::main_iteration();
+        let end = Instant::now() + Duration::from_secs(1);
+        while weak.upgrade().is_some() && Instant::now() < end {
+            glib::MainContext::default().iteration(false);
         }
         assert!(weak.upgrade().is_none(), "the document is still there");
     }
 }
 
 /// All that the cells of a row show.
-fn cells(view: &gtk::TreeView, model: &DiffTreeStore, row: &TreeIter) -> String {
-    let mut out = Vec::new();
-    for (i, column) in view.columns().iter().enumerate() {
-        TreeViewColumnExt::cell_set_cell_data(column, model, row, false, false);
-        for cell in CellLayoutExt::cells(column) {
-            if cell.has_property("icon-name", None) {
-                out.push(show(cell.property::<Option<String>>("icon-name")));
-                out.push(cell.property::<Option<String>>("emblem-name").unwrap_or_default());
-                out.push(rgba(cell.property("icon-tint")));
-                continue;
-            }
-            if i == 0 {
-                let is_set: bool = cell.property("foreground-set");
-                out.push(rgba(cell.property::<Option<_>>("foreground-rgba").filter(|_| is_set)));
-                let style: gtk::pango::Style = cell.property("style");
-                out.push((glib::translate::IntoGlib::into_glib(style)).to_string());
-                out.push(cell.property::<i32>("weight").to_string());
-                out.push((cell.property::<bool>("strikethrough") as i32).to_string());
-            }
-            out.push(cell.property::<Option<String>>("text").unwrap_or_default());
-        }
+fn cells(doc: &VcView, row: &TreeRow) -> String {
+    use glib::translate::IntoGlib;
+    let pane = row.pane(0);
+    let colours = Colours::new();
+    let (icon, tint) = colours.icon(&pane);
+    let plain = |markup: &str| gtk::pango::parse_markup(markup, '\0').unwrap().1.to_string();
+    let markup = pane.markup();
+    let style = pane.state.filter(|_| markup.is_some()).map(|s| colours.text_style(s));
+    let mut out = vec![show(icon), pane.emblem().unwrap_or_default().to_owned(), colour(tint)];
+    out.push(colour(style.and_then(|s| s.foreground)));
+    out.push(style.map_or(0, |s| s.style.into_glib()).to_string());
+    out.push(style.map_or(0, |s| s.weight.into_glib()).to_string());
+    out.push(style.map_or(0, |s| s.strikethrough as i32).to_string());
+    out.push(plain(&markup.unwrap_or_default()));
+    for detail in [Detail::Location, Detail::Status, Detail::Extra] {
+        out.push(plain(&doc.detail(row, detail)));
     }
     out.join("|")
 }
@@ -592,9 +563,7 @@ fn interrupt(folder: &Path, seed: u32) -> bool {
             }
         }
         for _ in 0..random(25) {
-            if gtk::events_pending() {
-                gtk::main_iteration();
-            }
+            glib::MainContext::default().iteration(false);
             if scheduler.tasks_pending() {
                 scheduler.iteration();
             }
@@ -602,7 +571,7 @@ fn interrupt(folder: &Path, seed: u32) -> bool {
     }
     side.run();
     // Another system may be active.
-    while side.systems.active() != Some(0) && random(50) > 0 {
+    while side.systems.selected() != 0 && random(50) > 0 {
         side.act("system", &[]);
         side.run();
     }
@@ -610,14 +579,14 @@ fn interrupt(folder: &Path, seed: u32) -> bool {
     side.run();
     side.act("select", &["0"]);
     side.run();
-    side.console.buffer().unwrap().set_text("");
+    side.console.buffer().set_text("");
     log.text.borrow_mut().clear();
     side.dump();
     let actual = log.text.take();
     let other = Side::open(&log, status, "");
     other.run();
-    if other.systems.active() != side.systems.active() {
-        other.systems.set_active(side.systems.active());
+    if other.systems.selected() != side.systems.selected() {
+        other.systems.set_selected(side.systems.selected());
         other.run();
     }
     other.act("select", &["0"]);
@@ -662,7 +631,7 @@ fn expect_no_processes() {
         let Some(pid) = ours.next() else { return };
         let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap_or_default();
         assert!(start.elapsed() < Duration::from_secs(5), "still running: {status}");
-        gtk::main_iteration_do(false);
+        glib::MainContext::default().iteration(false);
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -706,17 +675,14 @@ fn special_cases(top: &Path) {
     let text = log.text.take();
     assert!(text.contains("text error from the hook\\nerror\\n\n"), "{text}");
     assert!(text.contains(" 1 file changed"), "{text}");
-    let mut rows = 0;
-    side.visit(&mut |_, _| rows += 1);
-    assert_eq!(rows, 2, "one of two files was committed");
+    assert_eq!(side.rows().len(), 2, "one of two files was committed");
     answering.remove();
 
     // Many files
     sh("mkdir many; cd many; seq 5000 | xargs touch");
     side.act("action", &["vc-status-unknown"]);
     side.run();
-    side.visit(&mut |_, _| rows += 1);
-    assert_eq!(rows, 2 + 2 + 1 + 5000);
+    assert_eq!(side.rows().len(), 2 + 1 + 5000);
     side.close();
     expect_no_processes();
 }
@@ -745,6 +711,8 @@ fn main() {
     for name in ["GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE"] {
         std::env::set_var(name, "2020-01-01T00:00:00Z");
     }
+    // Several processes of the original could try to create this at the same time.
+    std::fs::create_dir_all(glib::user_data_dir().join("meld")).unwrap();
     common::init();
     oxymeld::register_resources().unwrap();
     style::add_search_path();

@@ -131,6 +131,27 @@ def correct_original():
                 self.set_action_enabled(f"vc-{name}", False)
 
     VcView.on_treeview_selection_changed = selection_changed
+    # When a folder is expanded again, those in it stay collapsed.  The folder comparison of the
+    # original restores them, and the new version does so in both views.
+    activated = VcView.on_row_activated
+
+    def activate(self, treeview, path, column):
+        kept = self.__dict__.setdefault("kept", [])
+        if treeview.row_expanded(path):
+            model = treeview.get_model()
+            treeview.map_expanded_rows(lambda _, p: p.is_descendant(path) and kept.append(
+                Gtk.TreeRowReference.new(model, p)))
+            # Not itself, if the folder above it is collapsed and expanded later
+            kept[:] = [row for row in kept if row.valid() and row.get_path() != path]
+        activated(self, treeview, path, column)
+
+    def restore(self, treeview, _, path):
+        for row in self.__dict__.get("kept", []):
+            inner = row.get_path()
+            if inner and inner.get_depth() == path.get_depth() + 1 and inner.is_descendant(path):
+                treeview.expand_row(inner, False)
+
+    VcView.on_row_activated, VcView.restore = activate, restore
     # Errors are only written to the log.
     run_diff = VcView.run_diff
 
@@ -621,9 +642,10 @@ class Side:
                 self.print("dialog", html.unescape(window.props.text), "|", html.unescape(text))
             else:
                 for label in walk(window, Gtk.Label):
-                    self.print("label", label.get_text())
+                    if label.get_text().startswith("(in "):
+                        self.print("files", label.get_text())
                 box, = walk(window, Gtk.ComboBox)
-                self.print("history", [tuple(row) for row in box.get_model()], box.get_active())
+                self.print("history", [row[1] for row in box.get_model()])
                 view, = walk(window, Gtk.TextView)
                 buf = view.get_buffer()
                 self.print("prefill", buf.props.text, buf.props.cursor_position)
@@ -663,6 +685,7 @@ class Side:
         self.window.add(doc)
         self.window.show()
         doc.connect("create-diff", self.on_create_diff)
+        doc.treeview.connect("row-expanded", doc.restore)
         doc.connect("label-changed", lambda _, *args: self.print("tab", *args))
         doc.set_location(f"{self.folder}/work{place}")
 
