@@ -29,6 +29,9 @@ use std::process::{Child, Command, ExitStatus};
 /// Whether names of files follow the rules of Windows, with drives and `\`.
 pub const WINDOWS_NAMES: bool = false;
 
+/// The font of the editors, if the desktop has no setting for it
+pub const MONOSPACE_FONT: &str = "monospace";
+
 /// Folders for temporary files, if the environment names none (as in Python's `tempfile`)
 pub const TEMP_DIRS: &[&str] = &["/tmp", "/var/tmp", "/usr/tmp", "."];
 
@@ -96,6 +99,11 @@ pub fn is_executable(metadata: &Metadata) -> bool {
 /// link to nowhere.
 pub fn create_private(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(path)
+}
+
+/// Delete a file, also one that nobody may change.
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    fs::remove_file(path)
 }
 
 /// Let nobody change the file.
@@ -308,3 +316,6 @@ pub fn exit_number(status: ExitStatus) -> i32 {
 pub fn hide_console(command: &mut Command) -> &mut Command {
     command
 }
+
+/// Show what the program prints; there is nothing to do here.
+pub fn attach_console() {}

@@ -20,6 +20,7 @@
 //!
 //! Until there is a file of our own, that of Meld is read, so the format must remain the same.
 
+use crate::platform;
 use crate::ui::chooser::chooser;
 use gtk::glib;
 use std::path::PathBuf;
@@ -89,7 +90,7 @@ fn history_file() -> PathBuf {
 
 fn read_file() -> String {
     let content = std::fs::read(history_file())
-        .or_else(|_| std::fs::read(glib::user_config_dir().join("meld/history.ini")))
+        .or_else(|_| std::fs::read(platform::meld_history_file()))
         .unwrap_or_default();
     String::from_utf8_lossy(&content).into_owned()
 }

@@ -27,10 +27,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 use windows_sys::Win32::Foundation as foundation;
 use windows_sys::Win32::Storage::FileSystem as fsys;
+use windows_sys::Win32::System::Console as console;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// Whether names of files follow the rules of Windows, with drives and `\`.
 pub const WINDOWS_NAMES: bool = true;
+
+/// The font of the editors, if the desktop has no setting for it: as in Meld
+pub const MONOSPACE_FONT: &str = "Consolas 11";
 
 /// Folders for temporary files, if the environment names none (as in Python's `tempfile`)
 pub const TEMP_DIRS: &[&str] = &[r"c:\temp", r"c:\tmp", r"\temp", r"\tmp", "."];
@@ -132,6 +136,17 @@ pub fn create_private(path: &Path) -> io::Result<File> {
     OpenOptions::new().read(true).write(true).create_new(true).open(path)
 }
 
+/// Delete a file, also one that nobody may change.
+pub fn remove_file(path: &Path) -> io::Result<()> {
+    let mut permissions = fs::metadata(path)?.permissions();
+    if permissions.readonly() {
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        fs::set_permissions(path, permissions)?;
+    }
+    fs::remove_file(path)
+}
+
 /// Let nobody change the file.
 pub fn set_read_only(path: &Path) -> io::Result<()> {
     let mut permissions = fs::metadata(path)?.permissions();
@@ -197,4 +212,33 @@ pub fn exit_number(status: ExitStatus) -> i32 {
 /// Without this, a window opens for each command.
 pub fn hide_console(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
+}
+
+/// Show what the program prints in the console that it was started from, if any.
+///
+/// A program with windows is not connected to it, so that none opens when it is started in
+/// another way.  Output to a file or another program needs nothing.
+pub fn attach_console() {
+    extern "C" {
+        fn __acrt_iob_func(number: u32) -> *mut libc::FILE;
+    }
+    let streams = [(console::STD_OUTPUT_HANDLE, 1), (console::STD_ERROR_HANDLE, 2)];
+    // SAFETY: called before other threads start; the texts end with a zero.
+    unsafe {
+        let is_missing = |id| {
+            let handle = console::GetStdHandle(id);
+            handle.is_null() || handle == foundation::INVALID_HANDLE_VALUE
+        };
+        let missing = streams.map(|(id, number)| is_missing(id).then_some((id, number)));
+        if missing == [None, None] || console::AttachConsole(console::ATTACH_PARENT_PROCESS) == 0 {
+            return;
+        }
+        for (id, number) in missing.into_iter().flatten() {
+            if let Ok(file) = OpenOptions::new().read(true).write(true).open("CONOUT$") {
+                console::SetStdHandle(id, file.into_raw_handle());
+            }
+            // GLib prints with the functions of C.
+            libc::freopen(c"CONOUT$".as_ptr(), c"w".as_ptr(), __acrt_iob_func(number));
+        }
+    }
 }

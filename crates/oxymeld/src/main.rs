@@ -19,12 +19,16 @@
 
 //! The `oxymeld` command; a port of `bin/meld`.
 
+// Otherwise a console opens together with the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use gtk::prelude::*;
 use gtk::{gio, glib, gsk};
 use oxymeld::{app::MeldApp, conf, platform, settings, style, vcview};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    oxymeld_core::platform::attach_console();
     // Oxymeld sets the directory of git commands itself.  These, set by git for hooks and tools,
     // would interfere.  No other thread is running yet.
     std::env::remove_var("GIT_DIR");

@@ -18,6 +18,8 @@
 
 use gtk::prelude::*;
 use gtk::{gio, glib};
+use std::ffi::OsString;
+use std::path::PathBuf;
 
 /// The keyboard shortcut for this system, with "<Primary>" for the usual modifier key.
 pub fn accelerator(accel: &str) -> String {
@@ -33,6 +35,31 @@ pub fn is_primary_key(key: gtk::gdk::Key) -> bool {
     } else {
         matches!(key, Key::Control_L | Key::Control_R)
     }
+}
+
+/// Where Meld keeps what the user has entered before
+pub fn meld_history_file() -> PathBuf {
+    if cfg!(windows) {
+        return PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default())
+            .join("Meld/history.ini");
+    }
+    glib::user_config_dir().join("meld/history.ini")
+}
+
+/// The program to start for the first word of a command.  Windows itself only finds `NAME.exe`,
+/// but the command of some editors is a script, such as `code.cmd`.
+pub fn find_program(name: OsString) -> OsString {
+    if !cfg!(windows) {
+        return name;
+    }
+    glib::find_program_in_path(&name).map_or(name, OsString::from)
+}
+
+/// Whether the program is a script, for which Windows opens a console that shows nothing.
+pub fn is_console_script(program: &std::ffi::OsStr) -> bool {
+    let extension = std::path::Path::new(program).extension();
+    cfg!(windows)
+        && extension.is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
 }
 
 /// Call the function when the user ends the program with Ctrl+C in the terminal.

@@ -21,11 +21,13 @@
 
 use crate::app::{from_text, to_text};
 use crate::misc::{error_dialog, guard};
+use crate::platform::{find_program, is_console_script};
 use crate::settings::settings;
 use crate::ui::gtkutil::show_uri;
 use gtk::gio::prelude::*;
 use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
+use oxymeld_core::platform::{hide_console, WINDOWS_NAMES};
 use pyre::repr_str;
 use std::ffi::{OsStr, OsString};
 use std::process::Command;
@@ -171,7 +173,10 @@ fn quote(text: &str) -> String {
 }
 
 /// Python's `shlex.split`: into words, as a shell does it, but without expanding anything.
-fn split(command: &str) -> Result<Vec<String>, String> {
+///
+/// Python bug: `\` is not the usual separator in names of files on Windows there, but removed.
+/// With `windows` it is a character like others.
+fn split(command: &str, windows: bool) -> Result<Vec<String>, String> {
     let mut words = Vec::new();
     // An empty word exists only if it is quoted.
     let mut word: Option<String> = None;
@@ -186,7 +191,7 @@ fn split(command: &str) -> Result<Vec<String>, String> {
             '\'' | '"' => loop {
                 match chars.next().ok_or("No closing quotation")? {
                     end if end == c => break,
-                    '\\' if c == '"' => {
+                    '\\' if c == '"' && !windows => {
                         let escaped = chars.next().ok_or("No escaped character")?;
                         if !matches!(escaped, '"' | '\\') {
                             word.push('\\');
@@ -196,7 +201,7 @@ fn split(command: &str) -> Result<Vec<String>, String> {
                     other => word.push(other),
                 }
             },
-            '\\' => word.push(chars.next().ok_or("No escaped character")?),
+            '\\' if !windows => word.push(chars.next().ok_or("No escaped character")?),
             _ => word.push(c),
         }
     }
@@ -242,13 +247,18 @@ pub fn make_custom_editor_command(
             }
         }
     }
-    Ok(split(&result)?.iter().map(|word| from_text(word)).collect())
+    Ok(split(&result, WINDOWS_NAMES)?.iter().map(|word| from_text(word)).collect())
 }
 
 /// Start a program and do not wait for it.
 fn launch(command: &[OsString]) -> Result<(), String> {
     let Some((program, args)) = command.split_first() else { return Ok(()) };
-    let mut child = Command::new(program).args(args).spawn().map_err(|error| {
+    let found = find_program(program.clone());
+    let mut command = Command::new(&found);
+    if is_console_script(&found) {
+        hide_console(&mut command);
+    }
+    let mut child = command.args(args).spawn().map_err(|error| {
         // The texts of Python
         let text = error.to_string();
         let message = text.split(" (os error").next().unwrap_or(&text);
@@ -328,5 +338,22 @@ pub fn open_files_external(files: &[gio::File], line: i32) {
                 }
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_on_windows() {
+        let check = |command: &str, windows: bool, words: &[&str]| {
+            assert_eq!(split(command, windows).unwrap(), words, "{command}");
+        };
+        check(r"C:\bin\edit.exe +3 'C:\a b\c'", true, &[r"C:\bin\edit.exe", "+3", r"C:\a b\c"]);
+        check(r#""C:\Program Files\edit.exe" x"#, true, &[r"C:\Program Files\edit.exe", "x"]);
+        check(r"a\ b \\c", false, &["a b", r"\c"]);
+        let quoted = quote(r"C:\it's a file");
+        check(&quoted, true, &[r"C:\it's a file"]);
     }
 }

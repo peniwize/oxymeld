@@ -125,7 +125,7 @@ impl MeldSettings {
                 } else if let Some(interface) = interface {
                     interface.string("monospace-font-name")
                 } else {
-                    "monospace".into()
+                    oxymeld_core::platform::MONOSPACE_FONT.into()
                 };
                 let font = pango::FontDescription::from_string(&font);
                 style::set_editor_font(&font);

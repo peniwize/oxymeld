@@ -22,7 +22,7 @@
 use crate::melddoc::{DiffOptions, Meta};
 use gtk::gio;
 use oxymeld_core::i18n::tr;
-use oxymeld_core::platform::set_read_only;
+use oxymeld_core::platform::{remove_file, set_read_only};
 use oxymeld_vc::ospath::basename;
 use oxymeld_vc::{Conflict, State, Vc, VcError};
 use std::path::{Path, PathBuf};
@@ -38,7 +38,7 @@ fn temp_files() -> MutexGuard<'static, Vec<PathBuf>> {
 /// Delete the temporary files.  To be called when the program ends.
 pub fn delete_temp_files() {
     for file in temp_files().drain(..) {
-        let _ = std::fs::remove_file(file);
+        let _ = remove_file(&file);
     }
 }
 

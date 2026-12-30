@@ -27,12 +27,13 @@ found=$(grep -rnE 'std::os::(unix|windows|fd)|libc::|cfg!?\((not\()?(unix|window
 
 targets=("$@")
 [ $# = 0 ] && targets=(x86_64-pc-windows-gnu aarch64-apple-darwin)
-for library in GLIB_2_0 GOBJECT_2_0 GIO_2_0; do
+export PKG_CONFIG_ALLOW_CROSS=1
+for library in CAIRO GDK_PIXBUF_2_0 GIO_2_0 GLIB_2_0 GOBJECT_2_0 GRAPHENE_GOBJECT_1_0 GTK4 GTKSOURCEVIEW_5 \
+    LIBADWAITA_1 PANGO; do
     export "SYSTEM_DEPS_${library}_NO_PKG_CONFIG=1" "SYSTEM_DEPS_${library}_LIB=none"
 done
 for target in "${targets[@]}"; do
     echo "$target"
-    nice -n 10 cargo check -q -j 6 --target "$target" --target-dir target/platform \
-        -p oxymeld-core -p oxymeld-vc || exit 1
+    nice -n 10 cargo check -q -j 6 --target "$target" --target-dir target/platform --workspace || exit 1
 done
 echo ok
