@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 1997-2001 Secret Labs AB
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// the module `re` of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Port of `re/_parser.py`: pattern text to syntax tree, with all of Python's
 //! validation, in the same order and with the same messages.
 
@@ -107,11 +128,7 @@ pub struct Error {
 
 impl Error {
     pub(crate) fn other(kind: ErrorKind, message: &str) -> Error {
-        Error {
-            kind,
-            message: message.into(),
-            position: None,
-        }
+        Error { kind, message: message.into(), position: None }
     }
 }
 
@@ -185,30 +202,12 @@ pub enum Node {
     In(Vec<SetItem>),
     At(At),
     Branch(Vec<Seq>),
-    Group {
-        group: Option<u32>,
-        add: Flags,
-        del: Flags,
-        body: Seq,
-    },
+    Group { group: Option<u32>, add: Flags, del: Flags, body: Seq },
     Atomic(Seq),
-    Repeat {
-        kind: RepeatKind,
-        min: u32,
-        max: u32,
-        body: Seq,
-    },
+    Repeat { kind: RepeatKind, min: u32, max: u32, body: Seq },
     GroupRef(u32),
-    GroupRefExists {
-        group: u32,
-        yes: Seq,
-        no: Option<Seq>,
-    },
-    Assert {
-        behind: bool,
-        negate: bool,
-        body: Seq,
-    },
+    GroupRefExists { group: u32, yes: Seq, no: Option<Seq> },
+    Assert { behind: bool, negate: bool, body: Seq },
     Failure,
 }
 
@@ -329,12 +328,7 @@ struct Tokenizer {
 
 impl Tokenizer {
     fn new(chars: Vec<char>, is_text: bool) -> Result<Tokenizer> {
-        let mut source = Tokenizer {
-            is_text,
-            chars,
-            index: 0,
-            next: None,
-        };
+        let mut source = Tokenizer { is_text, chars, index: 0, next: None };
         source.advance()?;
         Ok(source)
     }
@@ -402,10 +396,8 @@ impl Tokenizer {
             match self.get()? {
                 None if result.is_empty() => return Err(self.error(format!("missing {name}"), 0)),
                 None => {
-                    return Err(self.error(
-                        format!("missing {terminator}, unterminated name"),
-                        count(&result),
-                    ))
+                    return Err(self
+                        .error(format!("missing {terminator}, unterminated name"), count(&result)))
                 }
                 Some(c) if c.is(terminator) => {
                     if result.is_empty() {
@@ -433,13 +425,7 @@ impl Tokenizer {
             // bytes patterns only contain characters below U+0100
             message = message
                 .chars()
-                .map(|c| {
-                    if c.is_ascii() {
-                        c.to_string()
-                    } else {
-                        format!("\\x{:02x}", c as u32)
-                    }
-                })
+                .map(|c| if c.is_ascii() { c.to_string() } else { format!("\\x{:02x}", c as u32) })
                 .collect();
         }
         Error {
@@ -557,11 +543,7 @@ pub fn parse(chars: Vec<char>, is_text: bool, flags: Flags) -> Result<Parsed> {
             });
         }
     }
-    Ok(Parsed {
-        seq,
-        flags,
-        group_widths: parser.group_widths,
-    })
+    Ok(Parsed { seq, flags, group_widths: parser.group_widths })
 }
 
 fn fix_flags(is_text: bool, flags: Flags) -> Result<Flags> {
@@ -591,10 +573,7 @@ impl Parser {
     fn enter(&mut self) -> Result<()> {
         self.frames += 1;
         if self.frames > MAX_FRAMES {
-            return Err(Error::other(
-                ErrorKind::Recursion,
-                "maximum recursion depth exceeded",
-            ));
+            return Err(Error::other(ErrorKind::Recursion, "maximum recursion depth exceeded"));
         }
         Ok(())
     }
@@ -610,10 +589,9 @@ impl Parser {
                 return Err(self.source.error("cannot refer to an open group", 0));
             }
             if group as usize >= first {
-                return Err(self.source.error(
-                    "cannot refer to group defined in the same lookbehind subpattern",
-                    0,
-                ));
+                return Err(self
+                    .source
+                    .error("cannot refer to group defined in the same lookbehind subpattern", 0));
             }
         }
         Ok(())
@@ -644,9 +622,7 @@ impl Parser {
         };
         self.source.get_while(digits, HEX_DIGITS, escape)?;
         if escape.len() != 2 + digits {
-            return Err(self
-                .source
-                .error(format!("incomplete escape {escape}"), escape.len()));
+            return Err(self.source.error(format!("incomplete escape {escape}"), escape.len()));
         }
         match u32::from_str_radix(&escape[2..], 16) {
             Ok(cp) if cp <= 0x10ffff => Ok(Some(cp)),
@@ -655,8 +631,7 @@ impl Parser {
     }
 
     fn bad_escape(&self, escape: &str) -> Error {
-        self.source
-            .error(format!("bad escape {escape}"), count(escape))
+        self.source.error(format!("bad escape {escape}"), count(escape))
     }
 
     fn octal(&self, escape: &str) -> Result<u32> {
@@ -726,9 +701,7 @@ impl Parser {
             let group: u32 = escape[1..].parse().unwrap_or(u32::MAX);
             if (group as usize) < self.group_widths.len() {
                 if !self.check_group(group) {
-                    return Err(self
-                        .source
-                        .error("cannot refer to an open group", escape.len()));
+                    return Err(self.source.error("cannot refer to an open group", escape.len()));
                 }
                 self.check_lookbehind_group(group)?;
                 return Ok(Escape::GroupRef(group));
@@ -770,8 +743,7 @@ impl Parser {
                 .iter()
                 .enumerate()
                 .take_while(|(i, node)| {
-                    tail.iter()
-                        .all(|item| item.items.get(*i).is_some_and(|other| other.same(node)))
+                    tail.iter().all(|item| item.items.get(*i).is_some_and(|other| other.same(node)))
                 })
                 .count()
         };
@@ -796,11 +768,7 @@ impl Parser {
             }
             _ => false,
         });
-        seq.items.push(if is_set {
-            Node::In(unique(set))
-        } else {
-            Node::Branch(items)
-        });
+        seq.items.push(if is_set { Node::In(unique(set)) } else { Node::Branch(items) });
         Ok(seq)
     }
 
@@ -850,12 +818,9 @@ impl Parser {
         let mut seq = Seq::default();
         for item in items {
             match item {
-                Node::Group {
-                    group: None,
-                    add: Flags::NONE,
-                    del: Flags::NONE,
-                    body,
-                } => seq.items.extend(body.items),
+                Node::Group { group: None, add: Flags::NONE, del: Flags::NONE, body } => {
+                    seq.items.extend(body.items)
+                }
                 item => seq.items.push(item),
             }
         }
@@ -959,10 +924,9 @@ impl Parser {
                 let min = number(&lo, 0)?;
                 let max = number(&hi, MAXREPEAT)?;
                 if max < min {
-                    return Err(self.source.error(
-                        "min repeat greater than max repeat",
-                        self.source.tell() - here,
-                    ));
+                    return Err(self
+                        .source
+                        .error("min repeat greater than max repeat", self.source.tell() - here));
                 }
                 (min, max)
             }
@@ -971,16 +935,8 @@ impl Parser {
         let body = match items.pop() {
             None | Some(Node::At(_)) => return Err(self.source.error("nothing to repeat", offset)),
             Some(Node::Repeat { .. }) => return Err(self.source.error("multiple repeat", offset)),
-            Some(Node::Group {
-                group: None,
-                add: Flags::NONE,
-                del: Flags::NONE,
-                body,
-            }) => body,
-            Some(item) => Seq {
-                items: vec![item],
-                ..Seq::default()
-            },
+            Some(Node::Group { group: None, add: Flags::NONE, del: Flags::NONE, body }) => body,
+            Some(item) => Seq { items: vec![item], ..Seq::default() },
         };
         let kind = if self.source.eat('?')? {
             RepeatKind::Min
@@ -989,12 +945,7 @@ impl Parser {
         } else {
             RepeatKind::Max
         };
-        items.push(Node::Repeat {
-            kind,
-            min,
-            max,
-            body,
-        });
+        items.push(Node::Repeat { kind, min, max, body });
         Ok(())
     }
 
@@ -1006,10 +957,7 @@ impl Parser {
         if self.source.eat(')')? {
             return Ok(());
         }
-        Err(self.source.error(
-            "missing ), unterminated subpattern",
-            self.source.tell() - start,
-        ))
+        Err(self.source.error("missing ), unterminated subpattern", self.source.tell() - start))
     }
 
     /// Anything that starts with a parenthesis, after that.
@@ -1051,10 +999,9 @@ impl Parser {
                 ':' => capture = false,
                 '#' => loop {
                     if self.source.next.is_none() {
-                        return Err(self.source.error(
-                            "missing ), unterminated comment",
-                            self.source.tell() - start,
-                        ));
+                        return Err(self
+                            .source
+                            .error("missing ), unterminated comment", self.source.tell() - start));
                     }
                     if self.source.get()?.is_some_and(|t| t.is(')')) {
                         return Ok(());
@@ -1097,11 +1044,7 @@ impl Parser {
             }
         }
 
-        let group = if capture {
-            Some(self.open_group(name)?)
-        } else {
-            None
-        };
+        let group = if capture { Some(self.open_group(name)?) } else { None };
         let verbose = (*verbose || add.contains(Flags::VERBOSE)) && !del.contains(Flags::VERBOSE);
         let body = self.parse_sub(verbose, true)?;
         self.end_group(start)?;
@@ -1109,16 +1052,7 @@ impl Parser {
             let width = body.width(&self.group_widths);
             self.group_widths[group as usize] = Some(width);
         }
-        items.push(if atomic {
-            Node::Atomic(body)
-        } else {
-            Node::Group {
-                group,
-                add,
-                del,
-                body,
-            }
-        });
+        items.push(if atomic { Node::Atomic(body) } else { Node::Group { group, add, del, body } });
         Ok(())
     }
 
@@ -1143,10 +1077,8 @@ impl Parser {
     fn group_by_name(&self, name: &str) -> Result<u32> {
         self.source.check_group_name(name, 1)?;
         self.group_names.get(name).copied().ok_or_else(|| {
-            self.source.error(
-                format!("unknown group name {}", unicode::repr_str(name)),
-                count(name) + 1,
-            )
+            self.source
+                .error(format!("unknown group name {}", unicode::repr_str(name)), count(name) + 1)
         })
     }
 
@@ -1155,9 +1087,7 @@ impl Parser {
         let name = self.source.get_until(')', "group name")?;
         let group = self.group_by_name(&name)?;
         if !self.check_group(group) {
-            return Err(self
-                .source
-                .error("cannot refer to an open group", count(&name) + 1));
+            return Err(self.source.error("cannot refer to an open group", count(&name) + 1));
         }
         self.check_lookbehind_group(group)?;
         Ok(Node::GroupRef(group))
@@ -1188,11 +1118,7 @@ impl Parser {
         if negate && body.items.is_empty() {
             return Ok(Node::Failure);
         }
-        Ok(Node::Assert {
-            behind,
-            negate,
-            body,
-        })
+        Ok(Node::Assert { behind, negate, body })
     }
 
     /// `(?(group)yes|no)`, after the second parenthesis.
@@ -1211,8 +1137,7 @@ impl Parser {
                     .error(format!("invalid group reference {digits}"), name.len() + 1));
             };
             if !self.group_ref_positions.iter().any(|(g, _)| *g == group) {
-                self.group_ref_positions
-                    .push((group, self.source.tell() - name.len() - 1));
+                self.group_ref_positions.push((group, self.source.tell() - name.len() - 1));
             }
             group
         } else {
@@ -1243,11 +1168,7 @@ impl Parser {
         // The flag of the token, or an error about what is missing.
         let flag_of = |source: &Tokenizer, token: &Token, missing: &str| {
             Flags::from_token(token).ok_or_else(|| {
-                let message = if token.is_alpha() {
-                    "unknown flag"
-                } else {
-                    missing
-                };
+                let message = if token.is_alpha() { "unknown flag" } else { missing };
                 source.error(message, token.len())
             })
         };
@@ -1256,28 +1177,23 @@ impl Parser {
             loop {
                 let flag = flag_of(&self.source, &token, "missing -, : or )")?;
                 if is_text && flag == Flags::LOCALE {
-                    return Err(self.source.error(
-                        "bad inline flags: cannot use 'L' flag with a str pattern",
-                        0,
-                    ));
+                    return Err(self
+                        .source
+                        .error("bad inline flags: cannot use 'L' flag with a str pattern", 0));
                 }
                 if !is_text && flag == Flags::UNICODE {
-                    return Err(self.source.error(
-                        "bad inline flags: cannot use 'u' flag with a bytes pattern",
-                        0,
-                    ));
+                    return Err(self
+                        .source
+                        .error("bad inline flags: cannot use 'u' flag with a bytes pattern", 0));
                 }
                 add |= flag;
                 if flag.intersects(Flags::TYPE) && Flags(add.0 & Flags::TYPE.0) != flag {
-                    return Err(self.source.error(
-                        "bad inline flags: flags 'a', 'u' and 'L' are incompatible",
-                        0,
-                    ));
+                    return Err(self
+                        .source
+                        .error("bad inline flags: flags 'a', 'u' and 'L' are incompatible", 0));
                 }
-                token = self
-                    .source
-                    .get()?
-                    .ok_or_else(|| self.source.error("missing -, : or )", 0))?;
+                token =
+                    self.source.get()?.ok_or_else(|| self.source.error("missing -, : or )", 0))?;
                 if token.is_one_of(")-:") {
                     break;
                 }
@@ -1288,23 +1204,16 @@ impl Parser {
             return Ok(None);
         }
         if token.is('-') {
-            token = self
-                .source
-                .get()?
-                .ok_or_else(|| self.source.error("missing flag", 0))?;
+            token = self.source.get()?.ok_or_else(|| self.source.error("missing flag", 0))?;
             let mut flag = flag_of(&self.source, &token, "missing flag")?;
             loop {
                 if flag.intersects(Flags::TYPE) {
-                    return Err(self.source.error(
-                        "bad inline flags: cannot turn off flags 'a', 'u' and 'L'",
-                        0,
-                    ));
+                    return Err(self
+                        .source
+                        .error("bad inline flags: cannot turn off flags 'a', 'u' and 'L'", 0));
                 }
                 del |= flag;
-                token = self
-                    .source
-                    .get()?
-                    .ok_or_else(|| self.source.error("missing :", 0))?;
+                token = self.source.get()?.ok_or_else(|| self.source.error("missing :", 0))?;
                 if token.is(':') {
                     break;
                 }
@@ -1312,9 +1221,7 @@ impl Parser {
             }
         }
         if add.intersects(del) {
-            return Err(self
-                .source
-                .error("bad inline flags: flag turned on and off", 1));
+            return Err(self.source.error("bad inline flags: flag turned on and off", 1));
         }
         Ok(Some((add, del)))
     }

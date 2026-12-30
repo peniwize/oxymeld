@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Do the same in the original Meld and in this one, and compare the pictures of many situations.
 
 usage: scenarios.py [NAME...]     (all if none is given; pictures are in target/compare/NAME)
@@ -205,7 +221,7 @@ def run_repeatedly(name):
 
 
 def main():
-    program = pathlib.Path(os.environ.get("MELD_RUST", top / "target/debug/meld"))
+    program = pathlib.Path(os.environ.get("OXYMELD", top / "target/debug/oxymeld"))
     print(f"testing {program}, built {time.ctime(program.stat().st_mtime)}")
     names = sys.argv[1:] or list(SCENARIOS)
     good = True

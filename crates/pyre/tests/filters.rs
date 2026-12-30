@@ -1,3 +1,19 @@
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
 //! Tests of the `filters` and `misc` modules: the ones of Meld, and
 //! comparisons with the Python functions.
 
@@ -104,17 +120,8 @@ fn merge() {
 
 #[test]
 fn filter_text() {
-    let regexes = [
-        "#.*",
-        r"/\*.*\*/",
-        "a(.*)b",
-        "x(.*)y(.*)z",
-        r"\$\w+:([^\n$]+)\$",
-    ]
-    .map(|p| {
-        FilterEntry::new_from_gsetting(("name", true, p), FilterType::Regex)
-            .filter
-            .unwrap()
+    let regexes = ["#.*", r"/\*.*\*/", "a(.*)b", "x(.*)y(.*)z", r"\$\w+:([^\n$]+)\$"].map(|p| {
+        FilterEntry::new_from_gsetting(("name", true, p), FilterType::Regex).filter.unwrap()
     });
     type Case<'a> = (&'a str, &'a [(usize, usize)], &'a str);
     let cases: [Case; 10] = [
@@ -153,29 +160,18 @@ fn character_offsets() {
     let result = apply_text_filters("ä<é€>\n<1>", [&regex]).unwrap();
     assert_eq!(result.text, "ä<>\n<>");
     let ranges = [((3, 8), (2, 4)), ((11, 12), (7, 8))];
-    assert_eq!(
-        result.ranges,
-        ranges.map(|(bytes, chars)| TextRange { bytes, chars })
-    );
+    assert_eq!(result.ranges, ranges.map(|(bytes, chars)| TextRange { bytes, chars }));
 }
 
 #[test]
 fn newline_in_range() {
     let regex = Regex::new("é\\s+", Flags::MULTILINE).unwrap();
-    let ranges = vec![TextRange {
-        bytes: (1, 4),
-        chars: (1, 3),
-    }];
-    assert_eq!(
-        apply_text_filters("aé\nb", [&regex]),
-        Err(FilterError::Newline { ranges })
-    );
+    let ranges = vec![TextRange { bytes: (1, 4), chars: (1, 3) }];
+    assert_eq!(apply_text_filters("aé\nb", [&regex]), Err(FilterError::Newline { ranges }));
     let regex = BytesRegex::new(b"\\s+", Flags::MULTILINE).unwrap();
     assert_eq!(
         apply_text_filters_bytes(b"a\nb", [&regex]),
-        Err(FilterError::Newline {
-            ranges: vec![(1, 2)]
-        })
+        Err(FilterError::Newline { ranges: vec![(1, 2)] })
     );
 }
 
@@ -272,22 +268,14 @@ fn shell_filters() {
         let len = rng.below(12);
         cases.push((0..len).map(|_| rng.pick(&tokens)).collect());
     }
-    let cases: Vec<_> = cases
-        .into_iter()
-        .map(|c| (FilterType::Shell, true, c))
-        .collect();
+    let cases: Vec<_> = cases.into_iter().map(|c| (FilterType::Shell, true, c)).collect();
     check_filters(&cases);
 }
 
 #[test]
 fn regex_filters() {
     let patterns = include_str!("common/patterns.txt").lines();
-    let extra = [
-        "\u{7f}\u{ad}\u{378}\u{e000}(",
-        "\u{1f600}\u{e0001}\t\r\n'(",
-        "'\"(",
-        "'\\(",
-    ];
+    let extra = ["\u{7f}\u{ad}\u{378}\u{e000}(", "\u{1f600}\u{e0001}\t\r\n'(", "'\"(", "'\\("];
     let cases: Vec<_> = patterns
         .chain(extra)
         .enumerate()
@@ -298,10 +286,7 @@ fn regex_filters() {
 
 #[test]
 fn escapes() {
-    let mut cases: Vec<String> = (0..0x250)
-        .filter_map(char::from_u32)
-        .map(String::from)
-        .collect();
+    let mut cases: Vec<String> = (0..0x250).filter_map(char::from_u32).map(String::from).collect();
     cases.push(cases.concat());
     Oracle::new().ask(
         &cases,
@@ -394,10 +379,8 @@ fn apply() {
                 Err(e) => panic!("{e}"),
             }
         } else {
-            let regexes: Vec<_> = patterns
-                .iter()
-                .filter_map(|p| Regex::new(p, Flags::MULTILINE).ok())
-                .collect();
+            let regexes: Vec<_> =
+                patterns.iter().filter_map(|p| Regex::new(p, Flags::MULTILINE).ok()).collect();
             let text = std::str::from_utf8(text).unwrap();
             let offsets = char_offsets(text.as_bytes());
             let check = |ranges: Vec<TextRange>| {
@@ -413,12 +396,7 @@ fn apply() {
                 Err(e) => panic!("{e}"),
             }
         };
-        assert_eq!(
-            own,
-            answer,
-            "{patterns:?} on {:?}",
-            String::from_utf8_lossy(text)
-        );
+        assert_eq!(own, answer, "{patterns:?} on {:?}", String::from_utf8_lossy(text));
         newlines += own.starts_with('A') as usize;
         filtered += (own.starts_with('R') && !own.ends_with('-')) as usize;
     });

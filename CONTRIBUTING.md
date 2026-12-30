@@ -1,0 +1,45 @@
+# Contributing to Oxymeld
+
+Contributions are welcome.  By contributing, you agree that your work is distributed under the licence of the file you
+change, normally the GPL, version 2 or later.  You keep the copyright; there is no agreement to sign.
+
+## Rules
+
+* Oxymeld works like Meld 3.24.1.  A deliberate difference needs a reason and an entry in
+  [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+* Add or extend a test for every change of behaviour, and an entry in [CHANGELOG.md](CHANGELOG.md).
+* `cargo fmt --check` and `cargo clippy --workspace --all-targets` show nothing to change.
+* Never change `reference`: it is the source of Meld, which tests use.
+* New source files start with the same notice as the others.  If you take code from somewhere else, keep its copyright
+  notices, name it in [AUTHORS](AUTHORS), and make sure that its licence is compatible with the GPL, version 2 or later.
+  `reuse lint` (from <https://reuse.software/>) must succeed.
+* After changing `Cargo.lock`, run `tools/third_party.py`.
+* Please say in the pull request if parts were made with generative AI.  (The first version was, to a large extent.)
+
+[docs/PORTING.md](docs/PORTING.md) has the conventions of the code, and [docs/FACTS.md](docs/FACTS.md) what was found out about
+GTK and Meld.
+
+## Folders
+
+* `crates/oxymeld`: the application; `data` and `resources` have files that were taken from Meld and adapted
+* `crates/oxymeld-core`: comparison, merging, undo and others, without GTK
+* `crates/oxymeld-vc`: version control systems
+* `crates/pyre`: Python's regular expressions, for text filters
+* `packaging`: packages for Ubuntu, Fedora and Flatpak
+* `reference`: Meld 3.24.1
+
+Types keep the names that they have in Meld, such as `MeldWindow`, so that the two are easy to compare.
+
+## Tests
+
+`tools/test.sh [PACKAGE...]` runs the tests of the Rust packages.  Many compare with Meld, which must be installed as
+`/usr/bin/meld` (3.24.1).  These compare whole programs, by pictures, output and files:
+
+* `tools/scenarios.py`: many situations
+* `tools/git_tools.py`: `git difftool` and `git mergetool`
+* `tools/command_line.py`: options, exit status, several instances
+* `tools/wayland.py`: some situations in a Wayland session, also with scale 2 (needs `weston`)
+* `tools/measure.py FILE FILE`: time and memory
+
+They use a copy of the installed Meld in which only the name is changed (`tools/original.py`).  `OXYMELD` is the program to
+test, by default `target/debug/oxymeld`.  All programs with windows run in `tools/headless.sh`, isolated from the desktop.

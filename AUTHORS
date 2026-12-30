@@ -1,0 +1,58 @@
+Oxymeld is made by the Oxymeld authors: everybody who has contributed to it, as recorded in its version
+control history.
+
+Oxymeld is based on Meld 3.24.1
+===============================
+
+Oxymeld is an independent project.  It is not made, supported or endorsed by the Meld developers or GNOME.
+It is, however, a derived work of Meld (https://meld.app/, https://gitlab.gnome.org/GNOME/meld): its Rust code
+was written from Meld's Python code, and it contains files of Meld, some of them changed in 2026:
+
+    crates/oxymeld/resources    descriptions of windows, style sheet, icons of actions
+    crates/oxymeld/data         translations, help, manual, style schemes, settings
+    reference/meld-3.24.1       the source of Meld without any change, for tests
+
+So the copyright of the Meld authors in these parts remains.  They are, as named in the files of Meld:
+
+    Stephen Kennedy             2002-2009, the first author of Meld
+    Kai Willadsen               2009-2024, its maintainer
+    Aaron Bentley               2005
+    José Fonseca                2007
+    Vincent Legoll              2009
+    Piotr Piastucki             2009-2013
+    Jesse van den Kieboom       2008-2010 (partly from gedit)
+    Ignacio Casal Quinteiro     2013 (from gedit)
+    Marco Brito                 2014
+    Guillaume Hoffmann          2016
+    Colin Walters               2007-2008 (from the Hotwire Shell)
+    Martin van Zijl             2023
+
+and others in the version control history of Meld.  The translators are named at the top of each file in
+crates/oxymeld/data/po and crates/oxymeld/data/help, and in the "About" dialog in the language concerned.
+
+The icon of Oxymeld is new and not derived from that of Meld.
+
+Other sources
+=============
+
+Some modules follow modules of Python's standard library: `re` (crates/pyre, Copyright Secret Labs AB),
+`optparse` and `textwrap` (Copyright Gregory P. Ward), `difflib`, `fnmatch`, `posixpath`, `shutil` and `tempfile`
+(Copyright Python Software Foundation).  crates/pyre/src/tables has data from Unicode (Copyright Unicode, Inc.).
+
+The libraries that are compiled into the program are listed in THIRD-PARTY.txt.
+
+Licences
+========
+
+Oxymeld as a whole: GNU General Public License, version 2 or (at your option) any later version; see COPYING.
+Some parts have, in addition, a licence that is compatible with it and whose notice has to be kept:
+
+    BSD-2-Clause                version control (from Meld)
+    BSD-3-Clause                command line (from Python's optparse)
+    Python-2.0.1                other modules that follow Python's
+    Unicode-3.0                 Unicode data
+    CC-BY-SA-3.0                the help (from Meld)
+    CC0-1.0                     metadata for software centres
+    LGPL-2.1-or-later           the library sourceview4
+
+The texts are in the folder LICENSES.  The top of each file says what applies to it, or REUSE.toml does.

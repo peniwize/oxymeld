@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Compare both versions in a Wayland session: tools/wayland.py [SCENARIO...]
 
 The other tools use X11.  Here Weston runs as a window in the isolated X server of tools/headless.sh, so that input
@@ -15,12 +31,14 @@ import sys
 import tempfile
 import time
 
+import original
+
 sys.dont_write_bytecode = True
 top = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(top / "tools"))
 from scenarios import FILES, prepare_repository  # noqa: E402
 
-PROGRAMS = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/release/meld"))}
+PROGRAMS = {"python": original.program(), "rust": os.environ.get("OXYMELD", str(top / "target/release/oxymeld"))}
 TWO = ["a.py", "b.py"]
 # name: arguments, scale, keys ("shot" takes a picture)
 SCENARIOS = {

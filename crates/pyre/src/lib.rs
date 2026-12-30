@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 1997-2001 Secret Labs AB
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// the module `re` of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Python's `re` module (as of Python 3.15), and the parts of Meld that are
 //! built on it.
 //!
@@ -128,11 +149,7 @@ fn compile<E: Encoding, P>(
                 .unwrap_or_else(|| Err(Error::other(ErrorKind::Recursion, "out of stack space")))
         })?
     };
-    Ok(Arc::new(Compiled {
-        pattern,
-        flags,
-        program,
-    }))
+    Ok(Arc::new(Compiled { pattern, flags, program }))
 }
 
 /// The state of Python's `finditer()`, without a copy of the spans.
@@ -144,11 +161,7 @@ struct Scanner<'r, 't, E> {
 
 impl<'r, 't, E: Encoding> Scanner<'r, 't, E> {
     fn new(program: &'r Program, text: &'t [u8]) -> Self {
-        Scanner {
-            matcher: Matcher::new(program, text),
-            done: false,
-            error: None,
-        }
+        Scanner { matcher: Matcher::new(program, text), done: false, error: None }
     }
 
     /// Finds the next match and returns the span of group 0.
@@ -198,10 +211,7 @@ impl<'r, 't, E: Encoding> Scanner<'r, 't, E> {
     }
 
     fn to_match(&self, span: (usize, usize), groups: usize) -> Match {
-        Match {
-            span,
-            groups: (0..groups).map(|i| self.matcher.group(i)).collect(),
-        }
+        Match { span, groups: (0..groups).map(|i| self.matcher.group(i)).collect() }
     }
 }
 

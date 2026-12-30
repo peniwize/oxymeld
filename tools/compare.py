@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Do the same with the original Meld and with this one, and compare the pictures.
 
 usage: compare.py NAME STEPS_JSON [MELD_ARGUMENT...]     (see drive.py for the steps)
@@ -12,6 +28,8 @@ import pathlib
 import subprocess
 import sys
 
+import original
+
 import gi
 
 gi.require_version("GdkPixbuf", "2.0")
@@ -20,7 +38,7 @@ from gi.repository import GdkPixbuf, GLib  # noqa: E402
 top = pathlib.Path(__file__).resolve().parents[1]
 name, steps, args = sys.argv[1], sys.argv[2], sys.argv[3:]
 out = top / "target/compare" / name
-programs = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/debug/meld"))}
+programs = {"python": original.program(), "rust": os.environ.get("OXYMELD", str(top / "target/debug/oxymeld"))}
 folder = os.environ.get("COMPARE_FOLDER")
 for old in out.glob("*/*.png"):
     old.unlink()

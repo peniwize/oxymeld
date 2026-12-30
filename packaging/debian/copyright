@@ -1,0 +1,61 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Oxymeld
+Source: https://github.com/peniwize/oxymeld
+Comment:
+ The full list of authors is in /usr/share/doc/oxymeld/AUTHORS, all licence
+ texts are in /usr/share/doc/oxymeld/LICENSES, and those of the libraries in the
+ program in /usr/share/doc/oxymeld/THIRD-PARTY.txt.
+
+Files: *
+Copyright:
+ 2026 The Oxymeld authors
+ 2002-2009 Stephen Kennedy
+ 2009-2024 Kai Willadsen
+ and the other Meld authors
+License: GPL-2.0-or-later
+
+Files: crates/oxymeld-vc/*
+Copyright:
+ 2026 The Oxymeld authors
+ 2002-2005 Stephen Kennedy
+ 2005 Aaron Bentley
+ 2007 José Fonseca
+ 2010-2015 Kai Willadsen
+ 2016 Guillaume Hoffmann
+License: GPL-2.0-or-later and BSD-2-Clause
+
+Files: crates/oxymeld-core/src/optparse.rs
+Copyright:
+ 2026 The Oxymeld authors
+ 2002-2006 Stephen Kennedy
+ 2010-2013 Kai Willadsen
+ 2001-2006 Gregory P. Ward
+ 2002 Python Software Foundation
+License: GPL-2.0-or-later and BSD-3-Clause
+
+Files: crates/pyre/*
+Copyright:
+ 2026 The Oxymeld authors
+ 1997-2001 Secret Labs AB
+ 2001 Python Software Foundation
+ 1991-2025 Unicode, Inc.
+License: GPL-2.0-or-later and Python-2.0.1 and Unicode-3.0
+
+Files: crates/oxymeld/data/help/*
+Copyright:
+ 2012-2013 Kai Willadsen
+ 2026 The Oxymeld authors
+License: CC-BY-SA-3.0
+
+Files: vendor/*
+Copyright: The authors named in THIRD-PARTY.txt
+License: MIT and LGPL-2.1-or-later
+
+License: GPL-2.0-or-later
+ This program is free software; you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation; either version 2 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the text of version 2 is in
+ /usr/share/common-licenses/GPL-2.

@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Measure time and memory of both versions for a comparison.
 
 usage: measure.py [--only python|rust] PATH PATH [PATH]
@@ -14,7 +30,7 @@ import time
 
 top = pathlib.Path(__file__).resolve().parents[1]
 programs = {"python": "/usr/bin/meld",
-            "rust": os.environ.get("MELD_RUST", str(top / "target/release/meld"))}
+            "rust": os.environ.get("OXYMELD", str(top / "target/release/oxymeld"))}
 CHANGE_COLOURS = [(0xBD, 0xDD, 0xFF), (0xD0, 0xFF, 0xA3)]
 TICK = os.sysconf("SC_CLK_TCK")
 

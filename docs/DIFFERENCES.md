@@ -2,10 +2,20 @@
 
 Everything else is meant to be the same; please treat other differences as mistakes.  "Original" is the Python version.
 
+## Name and settings
+
+* The program is `oxymeld`, with its own name, icon, version, "About" dialog, settings, history of messages and D-Bus name, so
+  that it can be used beside Meld.  At the first start the settings of Meld are copied.  Stored comparisons
+  (`.meldcmp`) have the same format, and the list of recent comparisons shows those of both.
+* The program `gsettings` of older systems (seen with GLib 2.80 in Ubuntu 24.04) lists the settings of Oxymeld, but only
+  gets them with the name `io.github.peniwize.Oxymeld.Keys:/io/github/peniwize/Oxymeld/`.
+* Started through a link called `meld`, it uses this name in its messages, and `--version` prints
+  `meld 3.24.1 (Oxymeld 1.0.0)`.
+
 ## Problems of the original that are solved
 
 Performance
-* Changes in long files are shown before GTK has measured all lines (100,000 lines: 0.8 s instead of 23 s), and the
+* Changes in long files (over 5000 lines) are shown before GTK has measured all lines (100,000 lines: 0.8 s instead of 23 s), and the
   position in the text is kept meanwhile.
 * Folders are scanned in threads and need less memory (100,000 equal files: 2.5 s instead of 77 s).
 * Memory of closed comparisons is freed.
@@ -46,7 +56,7 @@ Version control
 * Errors are shown in the console; a view of a subfolder is updated after commands.
 
 Application
-* `meld` starts with file names that are not UTF-8, and with addresses of unknown kinds (it shows a message; the original
+* It starts with file names that are not UTF-8, and with addresses of unknown kinds (it shows a message; the original
   hangs without a window).
 * An invalid command for the external editor shows a message.  Files that are not local are opened with the default
   program.
@@ -68,6 +78,6 @@ These look like mistakes, but are part of its behaviour:
 
 ## How equality was tested
 
-Most tests compare with the unchanged original.  For version control, `crates/meld/tests/vcview.py` first corrects
+Most tests compare with the unchanged original.  For version control, `crates/oxymeld/tests/vcview.py` first corrects
 the mistakes listed above in the original (function `correct_original`) and then compares, so for these cases it shows
 that both behave as intended, not that the unchanged original does the same.

@@ -1,3 +1,19 @@
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
 //! Compares patterns with the real Python: acceptance, error messages and
 //! positions, number of groups, generated code, and all spans.
 
@@ -51,11 +67,7 @@ fn check(cases: &[Case]) {
     println!("{accepted} accepted, {rejected} rejected, {slow} too slow in Python");
     let count = differences.len();
     differences.truncate(10);
-    assert!(
-        count == 0,
-        "{count} differences:\n{}",
-        differences.join("\n")
-    );
+    assert!(count == 0, "{count} differences:\n{}", differences.join("\n"));
     assert!(slow * 100 <= cases.len());
 }
 
@@ -124,12 +136,7 @@ fn table_bytes() {
     ];
     for pattern in patterns {
         for flags in [0, 2, 8] {
-            cases.push(Case {
-                bytes: true,
-                flags,
-                pattern: pattern.into(),
-                texts: texts.clone(),
-            });
+            cases.push(Case { bytes: true, flags, pattern: pattern.into(), texts: texts.clone() });
         }
     }
     check(&cases);
@@ -163,9 +170,8 @@ struct Generator {
 }
 
 impl Generator {
-    const CHARS: [&'static str; 16] = [
-        "a", "a", "a", "b", "b", "c", "A", "B", "1", " ", "_", "é", "É", "ſ", "€", "𐐀",
-    ];
+    const CHARS: [&'static str; 16] =
+        ["a", "a", "a", "b", "b", "c", "A", "B", "1", " ", "_", "é", "É", "ſ", "€", "𐐀"];
 
     fn char(&mut self) -> &'static str {
         self.rng.pick(&Self::CHARS)
@@ -179,11 +185,7 @@ impl Generator {
                 ends.sort();
                 *out += &format!("{}-{}", ends[0], ends[1]);
             }
-            3 => {
-                *out += self
-                    .rng
-                    .pick(&["\\n", "\\t", "\\x41", "-", "\\-", "\\]", "^", "\\101"])
-            }
+            3 => *out += self.rng.pick(&["\\n", "\\t", "\\x41", "-", "\\-", "\\]", "^", "\\101"]),
             _ => *out += self.char(),
         }
     }
@@ -195,11 +197,7 @@ impl Generator {
             0..=6 => *out += self.char(),
             7 => out.push('.'),
             8 => *out += self.rng.pick(&["^", "$", "\\b", "\\B", "\\A", "\\Z"]),
-            9 => {
-                *out += self
-                    .rng
-                    .pick(&["\\d", "\\D", "\\s", "\\S", "\\w", "\\W", "\\n"])
-            }
+            9 => *out += self.rng.pick(&["\\d", "\\D", "\\s", "\\S", "\\w", "\\W", "\\n"]),
             10 | 11 => {
                 out.push('[');
                 if self.rng.chance(30) {
@@ -275,9 +273,9 @@ impl Generator {
         for _ in 0..self.rng.below(4) + (depth > 1) as usize {
             self.atom(depth, out);
             if self.rng.chance(40) {
-                *out += self.rng.pick(&[
-                    "*", "*", "+", "?", "{2}", "{1,2}", "{,2}", "{2,}", "{0}", "{0,1}",
-                ]);
+                *out += self
+                    .rng
+                    .pick(&["*", "*", "+", "?", "{2}", "{1,2}", "{,2}", "{2,}", "{0}", "{0,1}"]);
                 *out += self.rng.pick(&["", "", "", "?", "?", "+"]);
             }
         }
@@ -332,9 +330,7 @@ impl Generator {
         self.bytes = self.rng.chance(40);
         let mut pattern = String::new();
         if self.rng.chance(20) {
-            pattern += self
-                .rng
-                .pick(&["(?i)", "(?m)", "(?s)", "(?x)", "(?a)", "(?ims)", "(?ai)"]);
+            pattern += self.rng.pick(&["(?i)", "(?m)", "(?s)", "(?x)", "(?a)", "(?ims)", "(?ai)"]);
         }
         let depth = self.rng.below(4);
         self.alternatives(depth, &mut pattern);
@@ -362,13 +358,8 @@ impl Generator {
 /// `PYRE_CASES=1000000 PYRE_SEED=7 cargo test --release random` for more.
 #[test]
 fn random() {
-    let mut generator = Generator {
-        rng: Rng::new(seed()),
-        bytes: false,
-        groups: 0,
-        names: 0,
-        size: 0,
-    };
+    let mut generator =
+        Generator { rng: Rng::new(seed()), bytes: false, groups: 0, names: 0, size: 0 };
     let mut left = cases(25_000);
     while left > 0 {
         let count = left.min(50_000);
@@ -381,13 +372,8 @@ fn random() {
 /// Every pattern of the table, with random changes.
 #[test]
 fn random_changes() {
-    let mut generator = Generator {
-        rng: Rng::new(seed()),
-        bytes: false,
-        groups: 0,
-        names: 0,
-        size: 0,
-    };
+    let mut generator =
+        Generator { rng: Rng::new(seed()), bytes: false, groups: 0, names: 0, size: 0 };
     let table = table();
     let mut left = cases(25_000);
     while left > 0 {

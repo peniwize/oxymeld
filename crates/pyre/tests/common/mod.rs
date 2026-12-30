@@ -1,3 +1,19 @@
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
 //! The connection to the real Python, and helpers for test data.
 #![allow(dead_code)]
 
@@ -87,10 +103,7 @@ pub fn unhex(text: &str) -> Vec<u8> {
     if text == "-" {
         return Vec::new();
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
+    (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap()).collect()
 }
 
 pub fn unhex_str(text: &str) -> String {
@@ -246,11 +259,7 @@ impl Case {
         let is_error = answer.starts_with('E');
         let own = self.answer(if is_error { &[] } else { &skip });
         if own != answer {
-            let texts: Vec<_> = self
-                .texts
-                .iter()
-                .map(|t| String::from_utf8_lossy(t))
-                .collect();
+            let texts: Vec<_> = self.texts.iter().map(|t| String::from_utf8_lossy(t)).collect();
             let show = |a: &str| match a.split(' ').collect::<Vec<_>>()[..] {
                 ["E", kind, position, message] => {
                     format!("{kind} {position} {}", unhex_str(message))

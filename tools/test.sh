@@ -1,4 +1,20 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 # Build the tests of the given packages (default: all) and run the test programs side by side:
 #   tools/test.sh [PACKAGE...]
 # With RELEASE=1 the optimised programs are tested.
@@ -35,7 +51,7 @@ export out root=$PWD
 run() {
     cd "$1" || exit 1
     wrapper=
-    case $2 in meld:*) wrapper=$root/tools/headless.sh ;; esac
+    case $2 in oxymeld:*) wrapper=$root/tools/headless.sh ;; esac
     if nice -n 10 timeout 300 $wrapper "$3" >"$out/$2.log" 2>&1; then
         echo "ok      $2: $(grep -v '^$' "$out/$2.log" | tail -n 1)"
     else

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+   <mime-type type="application/x-meld-comparison">
+     <comment>Oxymeld comparison description</comment>
+     <glob pattern="*.meldcmp"/>
+     <icon name="io.github.peniwize.Oxymeld"/>
+   </mime-type>
+</mime-info>

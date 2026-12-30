@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: The Meld authors
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// `meld/iohelpers.py` of Meld 3.24.1.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
+//! File dialogs, trash and short names of files; a port of `meld/iohelpers.py`.
+
+use crate::misc::{get_modal_parent, modal_dialog, Buttons};
+use gtk::gio::prelude::FileExt as _;
+use gtk::prelude::*;
+use gtk::{gio, glib, MessageType, ResponseType};
+use oxymeld_core::i18n::tr;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+
+const NONE: Option<&gio::Cancellable> = None;
+
+/// Move a file or folder to the trash, without asking.  If that is not possible, ask the user
+/// whether to delete it permanently.  Returns whether it is gone.
+pub fn trash_or_confirm(file: &gio::File) -> Result<bool, String> {
+    if let Err(error) = file.trash(NONE) {
+        // Not supported: the file is on a mount point (probably of a network), not another
+        // problem.  Failed: this is what NFS mounts give.
+        let expected = [gio::IOErrorEnum::NotSupported, gio::IOErrorEnum::Failed];
+        if !expected.iter().any(|&e| error.matches(e)) {
+            return Err(error.message().to_string());
+        }
+    } else {
+        return Ok(true);
+    }
+    match file.query_file_type(gio::FileQueryInfoFlags::NONE, NONE) {
+        gio::FileType::Directory => return Err(tr("Deleting remote folders is not supported")),
+        gio::FileType::Regular => {}
+        _ => return Err(tr("Not a file or directory")),
+    }
+    // The original escapes the name for markup, but this text is not markup.
+    let response = modal_dialog(
+        &tr("“{}” can’t be put in the trash. Do you want to delete it immediately?").replacen(
+            "{}",
+            &file.parse_name(),
+            1,
+        ),
+        &tr("This remote location does not support sending items to the trash."),
+        Buttons::Custom(&[
+            (&tr("_Cancel"), ResponseType::Cancel, None),
+            (&tr("_Delete Permanently"), ResponseType::Ok, Some("destructive-action")),
+        ]),
+        None,
+        MessageType::Warning,
+    );
+    if response != ResponseType::Ok {
+        return Ok(false);
+    }
+    file.delete(NONE).map(|()| true).map_err(|e| e.message().to_string())
+}
+
+/// Ask for the name of a file to save to, and before replacing an existing file.
+pub fn prompt_save_filename(
+    title: &str,
+    parent: Option<&gtk::Widget>,
+) -> Result<Option<gio::File>, glib::Error> {
+    let dialog = gtk::FileChooserNative::new(
+        Some(title),
+        get_modal_parent(parent).as_ref(),
+        gtk::FileChooserAction::Save,
+        None,
+        None,
+    );
+    let response = dialog.run();
+    let file = dialog.file();
+    dialog.destroy();
+    let Some(file) = file.filter(|_| response == ResponseType::Accept) else { return Ok(None) };
+
+    let attributes = "standard::name,standard::display-name";
+    let info = match file.query_info(attributes, gio::FileQueryInfoFlags::NONE, NONE) {
+        Ok(info) => info,
+        Err(error) if error.matches(gio::IOErrorEnum::NotFound) => return Ok(Some(file)),
+        Err(error) => return Err(error),
+    };
+    let folder = file.parent().map(|p| p.parse_name()).unwrap_or_default();
+    let secondary = tr("A file with this name already exists in “%s”.\n\
+        If you replace the existing file, its contents will be lost.");
+    let response = modal_dialog(
+        &tr("Replace file “%s”?").replacen("%s", &info.display_name(), 1),
+        // Escaped, unlike in the original, where names with "&" or "<" made this text vanish.
+        &secondary.replacen("%s", &glib::markup_escape_text(&folder), 1),
+        Buttons::Custom(&[
+            (&tr("_Cancel"), ResponseType::Cancel, None),
+            (&tr("_Replace"), ResponseType::Ok, None),
+        ]),
+        None,
+        MessageType::Warning,
+    );
+    Ok((response == ResponseType::Ok).then_some(file))
+}
+
+/// The deepest folder that contains all files.
+pub fn find_shared_parent_path(files: &[Option<gio::File>]) -> Option<gio::File> {
+    let files: Vec<&gio::File> = files.iter().map(Option::as_ref).collect::<Option<_>>()?;
+    let mut parent = files.first()?.parent();
+    if files.len() == 1 {
+        return parent;
+    }
+    while let Some(folder) = parent {
+        if files.iter().all(|f| folder.relative_path(*f).is_some()) {
+            return Some(folder);
+        }
+        parent = folder.parent();
+    }
+    None
+}
+
+fn display(path: &Path) -> String {
+    glib::filename_display_name(path).to_string()
+}
+
+/// The path of a file, with "~" for the home directory.
+pub fn format_home_relative_path(file: &gio::File) -> String {
+    match gio::File::for_path(glib::home_dir()).relative_path(file) {
+        Some(relative) => display(&Path::new("~").join(relative)),
+        None => file.parse_name().to_string(),
+    }
+}
+
+/// Shorten the path of a file that is displayed next to others with the same `parent`.
+///
+/// What is left is the first folder below the parent, which is where the paths differ, and the
+/// last one, with "…" in place of folders left out.  If the last one has a short name, such as
+/// `src`, the one before it is shown too.
+pub fn format_parent_relative_path(
+    parent: &gio::File,
+    descendant: &gio::File,
+) -> Result<String, String> {
+    let folder = descendant
+        .parent()
+        .ok_or_else(|| format!("Path {} has no parent", descendant.parse_name()))?;
+    let relative = parent.relative_path(&folder).unwrap_or_default();
+    let parts: Vec<&OsStr> = relative.iter().collect();
+
+    let mut base = parts.first().map(PathBuf::from);
+    let mut last: Vec<&OsStr> = parts.iter().skip(1).last().copied().into_iter().collect();
+    if parts.len() > 2 && last[0].to_string_lossy().chars().count() < 5 {
+        last.insert(0, parts[parts.len() - 2]);
+    }
+    let has_elided_path = parts.len() > last.len() + 1;
+
+    let show_parent = !parent.has_parent(None::<&gio::File>);
+    // A single component looks odd, so without a base the parent is shown.
+    if !show_parent && base.is_none() {
+        base = parent.basename();
+    }
+    let ellipsis = |shown: bool| shown.then(|| PathBuf::from("…"));
+    let path: PathBuf = [ellipsis(!show_parent), base, ellipsis(has_elided_path)]
+        .into_iter()
+        .flatten()
+        .chain(last.into_iter().map(PathBuf::from))
+        .chain(descendant.basename())
+        .collect();
+    let start = if show_parent { format_home_relative_path(parent) } else { String::new() };
+    Ok(start + &display(&path))
+}
+
+/// Whether a file is in a file system that is kept in memory, where files are not watched.
+pub fn is_file_on_tmpfs(file: &gio::File) -> bool {
+    let mount = file.path().and_then(|path| gio::UnixMountEntry::for_file_path(path).0);
+    mount.is_some_and(|m| m.fs_type() == "tmpfs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_parents() {
+        let cases: [(&[Option<&str>], Option<&str>); 9] = [
+            (&[], None),
+            (&[Some("/foo/a/b/c")], Some("/foo/a/b")),
+            (&[Some("/foo/a"), Some("/foo/b")], Some("/foo")),
+            (&[Some("/foo/a"), Some("/foo/b"), Some("/foo/c")], Some("/foo")),
+            (&[Some("/foo/a/asd/asd"), Some("/foo/b")], Some("/foo")),
+            (&[Some("/foo/a/"), Some("/foo/b/asd/asd")], Some("/foo")),
+            (&[Some("/foo/a/"), Some("/bar/b/")], Some("/")),
+            (&[Some("/foo/a"), None], None),
+            (&[Some("/foo/a"), None, Some("/foo/c")], None),
+        ];
+        for (paths, expected) in cases {
+            let files: Vec<_> = paths.iter().map(|p| p.map(gio::File::for_path)).collect();
+            let parent = find_shared_parent_path(&files).and_then(|f| f.path());
+            assert_eq!(parent.as_deref(), expected.map(Path::new), "{paths:?}");
+        }
+    }
+
+    #[test]
+    fn labels_below_a_parent() {
+        let cases = [
+            ("/home/hey/", "/home/hey/foo.txt", "…/hey/foo.txt"),
+            ("/", "/foo.txt", "/foo.txt"),
+            ("/", "/a/b/foo.txt", "/a/b/foo.txt"),
+            ("/home/hey/", "/home/hey/project/foo.txt", "…/project/foo.txt"),
+            ("/home/hey/", "/home/hey/project/package/foo.txt", "…/project/package/foo.txt"),
+            (
+                "/home/hey/",
+                "/home/hey/project/package/subpackage/foo.txt",
+                "…/project/…/subpackage/foo.txt",
+            ),
+            (
+                "/home/hey/",
+                "/home/hey/project/package/src/foo.txt",
+                "…/project/package/src/foo.txt",
+            ),
+        ];
+        for (parent, child, expected) in cases {
+            let [parent, child] = [parent, child].map(gio::File::for_path);
+            assert_eq!(format_parent_relative_path(&parent, &child).as_deref(), Ok(expected));
+        }
+        let root = gio::File::for_path("/");
+        assert!(format_parent_relative_path(&root, &root).is_err());
+    }
+}

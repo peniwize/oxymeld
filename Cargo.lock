@@ -402,39 +402,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
-name = "meld"
-version = "3.24.1"
-dependencies = [
- "gtk",
- "libc",
- "meld-core",
- "meld-vc",
- "memchr",
- "pyre",
- "serde_json",
- "siphasher",
- "sourceview4",
-]
-
-[[package]]
-name = "meld-core"
-version = "3.24.1"
-dependencies = [
- "libc",
- "serde_json",
- "siphasher",
-]
-
-[[package]]
-name = "meld-vc"
-version = "3.24.1"
-dependencies = [
- "glib",
- "libc",
- "meld-core",
-]
-
-[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -463,6 +430,39 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "oxymeld"
+version = "1.0.0"
+dependencies = [
+ "gtk",
+ "libc",
+ "memchr",
+ "oxymeld-core",
+ "oxymeld-vc",
+ "pyre",
+ "serde_json",
+ "siphasher",
+ "sourceview4",
+]
+
+[[package]]
+name = "oxymeld-core"
+version = "1.0.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "siphasher",
+]
+
+[[package]]
+name = "oxymeld-vc"
+version = "1.0.0"
+dependencies = [
+ "glib",
+ "libc",
+ "oxymeld-core",
+]
 
 [[package]]
 name = "pango"
@@ -556,7 +556,7 @@ dependencies = [
 
 [[package]]
 name = "pyre"
-version = "3.24.1"
+version = "1.0.0"
 dependencies = [
  "log",
  "memchr",

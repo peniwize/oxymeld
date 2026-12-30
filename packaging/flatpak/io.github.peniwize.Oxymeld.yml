@@ -1,0 +1,54 @@
+# To be built with packaging/build.sh, which makes the archives
+app-id: io.github.peniwize.Oxymeld
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: oxymeld
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Files anywhere are compared.  `git difftool` puts its files in /tmp.
+  - --filesystem=host
+  - --filesystem=/tmp
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /share/gir-1.0
+  - /share/help
+  - /share/man
+modules:
+  - name: gtksourceview
+    buildsystem: meson
+    config-opts:
+      - -Dvapi=false
+    sources:
+      - type: archive
+        url: https://download.gnome.org/sources/gtksourceview/4.8/gtksourceview-4.8.4.tar.xz
+        sha256: 7ec9d18fb283d1f84a3a3eff3b7a72b09a10c9c006597b3fbabbb5958420a87d
+  # For the comparison of working copies; it is not in the runtime.
+  - name: git
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 /usr/bin/git /app/bin/git
+  - name: oxymeld
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/oxymeld/cargo-home
+        RUSTFLAGS: -C link-arg=-Wl,-z,relro,-z,now
+    build-commands:
+      - >-
+        cargo build --release --locked --offline -p oxymeld
+        --config 'source.crates-io.replace-with="vendored"' --config 'source.vendored.directory="vendor"'
+      - tools/install.sh --no-build --prefix /app
+    sources:
+      - type: archive
+        path: ../../dist/oxymeld-1.0.0.tar.xz
+      - type: archive
+        path: ../../dist/oxymeld-1.0.0-vendor.tar.xz
+        strip-components: 0

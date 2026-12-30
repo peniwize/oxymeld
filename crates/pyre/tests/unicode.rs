@@ -1,3 +1,19 @@
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// This file is part of Oxymeld.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+
 //! Compares character properties and names with the real Python, for all
 //! characters.
 
@@ -84,12 +100,7 @@ fn identifiers() {
     let all = (0x80..0x110000).filter_map(char::from_u32);
     for c in all.step_by(if cfg!(debug_assertions) { 97 } else { 7 }) {
         for pattern in [format!("(?P<{c}>a)"), format!("(?P<a{c}>a)")] {
-            cases.push(Case {
-                bytes: false,
-                flags: 0,
-                pattern: pattern.into(),
-                texts: vec![],
-            });
+            cases.push(Case { bytes: false, flags: 0, pattern: pattern.into(), texts: vec![] });
         }
     }
     Oracle::new().ask(&cases, Case::encode, |case, answer| {

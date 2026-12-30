@@ -1,4 +1,20 @@
 #!/bin/bash
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 # Run a command isolated from the user's desktop: usage: headless.sh COMMAND [ARGUMENT...]
 #
 # It gets its own X server (which has no physical keyboard or mouse), D-Bus session, clipboard,
@@ -8,6 +24,10 @@ set -u
 dir=$(mktemp -d "${TMPDIR:-/tmp}/meld-headless.XXXXXX") || exit 125
 xvfb=
 cleanup() {
+    # What the command has started and left, for example helper processes of a killed Meld
+    local left
+    left=$(grep -lszxF "HOME=$dir/home" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3)
+    [ -z "$left" ] || kill $left 2>/dev/null
     [ -n "$xvfb" ] && kill "$xvfb" 2>/dev/null && wait "$xvfb" 2>/dev/null
     rm -rf "$dir"
 }

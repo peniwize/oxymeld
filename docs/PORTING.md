@@ -7,7 +7,7 @@ GTK does instead of assuming it.  Never edit `reference/`.  Read `docs/FACTS.md`
 ## Conventions
 * One Rust module per Python module, starting with `//! ... a port of meld/x.py`.  Comments in plain English say why.
 * Widgets are GObject subclasses with the same type name as in Python, on the unchanged `.ui` files in
-  `crates/meld/resources`.  See `ui/recentselector.rs` (small) and `newdifftab.rs`, `window.rs`.
+  `crates/oxymeld/resources`.  See `ui/recentselector.rs` (small) and `newdifftab.rs`, `window.rs`.
   * Templates: `template::bind::<Self>(class)` in `class_init`, and `TemplateCallbacks` for signal handlers.
   * First call in `class_init` of every container: `crate::subclass::keep_style_path::<Self>(class)`.
   * Parents without subclassing support in the bindings: `crate::subclassable!(X: gtk::Grid);`
@@ -25,8 +25,8 @@ GTK does instead of assuming it.  Never edit `reference/`.  Read `docs/FACTS.md`
 ## Tests
 * Start any GUI program ONLY through `tools/headless.sh`; never use ydotool.
   Use `nice` and few build jobs.
-* `tools/test.sh meld` runs all tests of the crate; GUI tests have `harness = false` and use `tests/common`.
-* `tools/compare.py NAME STEPS [ARGS]` gives the same input to both programs and compares pictures; set `MELD_RUST`
+* `tools/test.sh oxymeld` runs all tests of the crate; GUI tests have `harness = false` and use `tests/common`.
+* `tools/compare.py NAME STEPS [ARGS]` gives the same input to both programs and compares pictures; set `OXYMELD`
   to your binary.  Look at the pictures: equal pictures of the wrong thing prove nothing.
 * Compare logic (sorting, states, file operations) with the original's code wherever possible, on generated cases.
 * Test files belong below `target/`, not in `/tmp`, which is a tmpfs (recent files behave differently there).

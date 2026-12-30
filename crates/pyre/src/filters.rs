@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 2011-2013 Kai Willadsen <kai.willadsen@gmail.com>
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// `meld/filters.py` of Meld 3.24.1 and `fnmatch` of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Port of `meld/filters.py`: file name filters and text filters.
 
 use crate::{escape, unicode, BytesRegex, Flags, Regex};
@@ -62,10 +83,8 @@ impl FilterEntry {
 
     fn compile_shell_pattern(pattern: &str) -> Option<Regex> {
         // like str.split()
-        let mut bits = pattern
-            .split(|c| unicode::is_space(c as u32))
-            .filter(|bit| !bit.is_empty())
-            .peekable();
+        let mut bits =
+            pattern.split(|c| unicode::is_space(c as u32)).filter(|bit| !bit.is_empty()).peekable();
         // An empty pattern would match everything, so skip it
         bits.peek()?;
         let regexes: Option<Vec<String>> = bits.map(shell_to_regex).collect();

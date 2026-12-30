@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 1997-2001 Secret Labs AB
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// the module `re` of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Port of `re/_compiler.py`: syntax tree to SRE opcodes.
 //!
 //! The generated code is word for word the one that Python generates; the
@@ -164,10 +185,7 @@ fn is_locale_ignore(flags: Flags) -> bool {
 /// `_code()`
 pub fn compile(parsed: &Parsed, flags: Flags) -> Result<Vec<u32>> {
     let flags = parsed.flags | flags;
-    let mut compiler = Compiler {
-        code: Vec::new(),
-        widths: &parsed.group_widths,
-    };
+    let mut compiler = Compiler { code: Vec::new(), widths: &parsed.group_widths };
     compiler.info(&parsed.seq, flags);
     compiler.seq(&parsed.seq, flags)?;
     compiler.code.push(op::SUCCESS);
@@ -230,17 +248,10 @@ impl Compiler<'_> {
                     self.end_skip(skip);
                 }
             }
-            Node::Any => self.emit(&[if flags.contains(Flags::DOTALL) {
-                op::ANY_ALL
-            } else {
-                op::ANY
-            }]),
-            Node::Repeat {
-                kind,
-                min,
-                max,
-                body,
-            } => {
+            Node::Any => {
+                self.emit(&[if flags.contains(Flags::DOTALL) { op::ANY_ALL } else { op::ANY }])
+            }
+            Node::Repeat { kind, min, max, body } => {
                 let simple = is_simple(body);
                 self.emit(&[match (kind, simple) {
                     (RepeatKind::Max, true) => op::REPEAT_ONE,
@@ -264,12 +275,7 @@ impl Compiler<'_> {
                     }]);
                 }
             }
-            Node::Group {
-                group,
-                add,
-                del,
-                body,
-            } => {
+            Node::Group { group, add, del, body } => {
                 if let Some(group) = group {
                     self.emit(&[op::MARK, (group - 1) * 2]);
                 }
@@ -286,11 +292,7 @@ impl Compiler<'_> {
                 self.end_skip(skip);
             }
             Node::Failure => self.emit(&[op::FAILURE]),
-            Node::Assert {
-                behind,
-                negate,
-                body,
-            } => {
+            Node::Assert { behind, negate, body } => {
                 self.emit(&[if *negate { op::ASSERT_NOT } else { op::ASSERT }]);
                 let skip = self.begin_skip();
                 let back = if *behind {
@@ -521,12 +523,7 @@ fn literal_prefix(seq: &Seq, flags: Flags, prefix: &mut Prefix) -> bool {
     for node in &seq.items {
         match node {
             Node::Literal(c) if !fold.is_cased(*c) => prefix.chars.push(*c),
-            Node::Group {
-                group,
-                add,
-                del,
-                body,
-            } => {
+            Node::Group { group, add, del, body } => {
                 let flags = flags.combine(*add, *del);
                 if is_locale_ignore(flags) {
                     return false;
@@ -584,9 +581,7 @@ fn charset_prefix(mut seq: &Seq, mut flags: Flags) -> Option<Vec<SetItem>> {
 /// `_simple()`: the item always matches exactly one character.
 fn is_simple(seq: &Seq) -> bool {
     match &seq.items[..] {
-        [Node::Group {
-            group: None, body, ..
-        }] => is_simple(body),
+        [Node::Group { group: None, body, .. }] => is_simple(body),
         [Node::Literal(_) | Node::NotLiteral(_) | Node::Any | Node::In(_)] => true,
         _ => false,
     }
@@ -660,11 +655,7 @@ fn optimize_charset(set: &[SetItem], fold: CaseFold) -> (Vec<SetCode>, bool) {
             SetItem::Category(category) => {
                 if tail.contains(&SetCode::Category(negated(category))) {
                     // Optimize [\s\S] etc.
-                    let all = if out.is_empty() {
-                        vec![SetCode::Negate]
-                    } else {
-                        Vec::new()
-                    };
+                    let all = if out.is_empty() { vec![SetCode::Negate] } else { Vec::new() };
                     return (all, false);
                 }
                 tail.push(SetCode::Category(category));
@@ -756,11 +747,7 @@ fn optimize_charset(set: &[SetItem], fold: CaseFold) -> (Vec<SetCode>, bool) {
             mapping.push(index as u8);
         }
         let mut data = vec![chunks.len() as u32];
-        data.extend(
-            mapping
-                .chunks(4)
-                .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])),
-        );
+        data.extend(mapping.chunks(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])));
         data.extend(chunks.iter().flat_map(|chunk| bitmap(chunk)));
         out.push(SetCode::BigCharset(data));
     }
@@ -770,11 +757,7 @@ fn optimize_charset(set: &[SetItem], fold: CaseFold) -> (Vec<SetCode>, bool) {
 
 fn bitmap(map: &[bool]) -> Vec<u32> {
     map.chunks(32)
-        .map(|bits| {
-            bits.iter()
-                .rev()
-                .fold(0, |word, &bit| word << 1 | bit as u32)
-        })
+        .map(|bits| bits.iter().rev().fold(0, |word, &bit| word << 1 | bit as u32))
         .collect()
 }
 

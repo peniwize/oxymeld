@@ -1,7 +1,23 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Compare output, exit status and windows of whole runs of both versions.
 
-usage: command_line.py [CASE...]          MELD_RUST: the program, by default target/debug/meld
+usage: command_line.py [CASE...]          OXYMELD: the program, by default target/debug/oxymeld
 
 Each case is a list of steps: a list of arguments starts the program (again, while the others still
 run), a text is typed as a key, and SIGNAL is sent to the first process.  After each step the
@@ -11,27 +27,30 @@ import concurrent.futures
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
 
+import original
+
 top = pathlib.Path(__file__).resolve().parent.parent
-programs = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/debug/meld"))}
+programs = {"python": original.program(), "rust": os.environ.get("OXYMELD", str(top / "target/debug/oxymeld"))}
 
 SIGINT, SIGTERM = 2, 15
 # Here the original does not open a window and hangs, or does not start; what Meld should do
-FAILURES = {name: [[["Meld"], [None]]] * 2 for name in (
+FAILURES = {name: [[["Oxymeld"], [None]]] * 2 for name in (
     "bad-scheme", "http", "not-utf-8", "diff-bad", "diff-bad-first")}
 # Depending on the time, the comparison in the hidden tab takes the focus in the original, and then all keys
 # are lost.  The new version must always do this: type, ask before closing, cancel, ask again.
-SOMETIMES = {"diffs-type": [[["Meld"], [None]], [["Meld"], [None]], [["", "Meld"], [None]],
-                            [["Meld"], [None]], [["", "Meld"], [None]]]}
+SOMETIMES = {"diffs-type": [[["Oxymeld"], [None]], [["Oxymeld"], [None]], [["", "Oxymeld"], [None]],
+                            [["Oxymeld"], [None]], [["", "Oxymeld"], [None]]]}
 # Here the original does the same, but may print an error of GTK about the hidden tab.
-SOMETIMES["diffs-files"] = [[["Meld"], [None]]] * 3
+SOMETIMES["diffs-files"] = [[["Oxymeld"], [None]]] * 3
 # In the original this second process fails and waits for ever; now it gets a window with a message.
-FAILURES["second-bad"] = [[["Meld"], [None]], [["Meld"], [None, 2]], [["Meld"], [None, 2, 2]],
-                          [["Meld", "Meld"], [None, 2, 2, None]], [["Meld", "Meld"], [None, 2, 2, None, 0]],
-                          [["Meld", "Meld"], [None, 2, 2, 0, 0]]]
+FAILURES["second-bad"] = [[["Oxymeld"], [None]], [["Oxymeld"], [None, 2]], [["Oxymeld"], [None, 2, 2]],
+                          [["Oxymeld", "Oxymeld"], [None, 2, 2, None]], [["Oxymeld", "Oxymeld"], [None, 2, 2, None, 0]],
+                          [["Oxymeld", "Oxymeld"], [None, 2, 2, 0, 0]]]
 CASES = {
     "help": [["--help"]],
     "version": [["--version"]],
@@ -151,7 +170,7 @@ def side(program, steps):
             now = state()
             if now != last:
                 last, since = now, time.monotonic()
-            waiting = isinstance(step, list) and now[1][-1] is None and (not now[0] or "Meld" == now[0])
+            waiting = isinstance(step, list) and now[1][-1] is None and (not now[0] or "Oxymeld" == now[0])
             if not waiting and time.monotonic() - since > (1.5 if isinstance(step, list) else 0.9):
                 break
             time.sleep(0.05)
@@ -175,6 +194,9 @@ def run(case):
              "python3", __file__, "--side", program, json.dumps(CASES[case])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="backslashreplace")
         results[which] = done.stdout
+        if which == "rust":
+            # The version is different on purpose.
+            results[which] = re.sub(r"^(output: )?oxymeld [0-9.]+$", r"\1oxymeld 3.24.1", results[which], flags=re.M)
     if results["python"] == results["rust"]:
         return case not in FAILURES, f"{case}: equal"
     expected = FAILURES.get(case) or SOMETIMES.get(case)

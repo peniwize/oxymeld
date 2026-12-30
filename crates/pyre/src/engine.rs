@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 1997-2001 Secret Labs AB
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// the module `re` of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Port of `Modules/_sre/sre_lib.h`: the backtracking matcher.
 //!
 //! It interprets the same code as the C version and keeps the same state, so
@@ -142,10 +163,7 @@ impl Encoding for Utf8 {
         if rest.len() / 4 >= n {
             return true;
         }
-        rest.iter()
-            .filter(|b| !is_continuation(**b))
-            .nth(n - 1)
-            .is_some()
+        rest.iter().filter(|b| !is_continuation(**b)).nth(n - 1).is_some()
     }
 
     fn encode(c: u32, out: &mut Vec<u8>) -> bool {
@@ -561,10 +579,8 @@ impl Program {
 
     #[inline(always)]
     fn matches<E: Encoding>(&self, pc: usize, c: u32) -> bool {
-        let is_set = matches!(
-            self.code[pc],
-            op::IN | op::IN_IGNORE | op::IN_UNI_IGNORE | op::IN_LOC_IGNORE
-        );
+        let is_set =
+            matches!(self.code[pc], op::IN | op::IN_IGNORE | op::IN_UNI_IGNORE | op::IN_LOC_IGNORE);
         if is_set && (c as usize) < E::SINGLE {
             return self.tables[self.table_index[pc] as usize][c as usize & 255];
         }
@@ -613,15 +629,7 @@ struct Context {
 
 impl Context {
     fn new(toplevel: bool) -> Context {
-        Context {
-            pc: 0,
-            ptr: 0,
-            count: 0,
-            rep: NONE,
-            lastmark: -1,
-            toplevel,
-            jump: Jump::Assert,
-        }
+        Context { pc: 0, ptr: 0, count: 0, rep: NONE, lastmark: -1, toplevel, jump: Jump::Assert }
     }
 }
 
@@ -779,11 +787,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
         }
         match &program.start {
             Start::Never => Ok(false),
-            Start::Prefix {
-                finder,
-                skip,
-                whole,
-            } => {
+            Start::Prefix { finder, skip, whole } => {
                 self.must_advance = false;
                 while let Some(found) = finder.find(&text[ptr..]) {
                     ptr += found;
@@ -971,9 +975,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
 
     fn mark_push(&mut self, lastmark: i32) -> Outcome<()> {
         let count = (lastmark + 1) as usize;
-        self.data
-            .try_reserve(count)
-            .map_err(|_| MatchError::OutOfMemory)?;
+        self.data.try_reserve(count).map_err(|_| MatchError::OutOfMemory)?;
         self.data.extend_from_slice(&self.marks[..count]);
         Ok(())
     }
@@ -985,8 +987,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
     }
 
     fn mark_pop_discard(&mut self, lastmark: i32) {
-        self.data
-            .truncate(self.data.len() - (lastmark + 1) as usize);
+        self.data.truncate(self.data.len() - (lastmark + 1) as usize);
     }
 
     fn mark_pop(&mut self, lastmark: i32) {
@@ -1022,12 +1023,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
     }
 
     fn new_repeat(&mut self, pattern: usize) -> Outcome<usize> {
-        let repeat = Repeat {
-            count: NONE,
-            pattern,
-            last_ptr: NONE,
-            prev: self.repeat,
-        };
+        let repeat = Repeat { count: NONE, pattern, last_ptr: NONE, prev: self.repeat };
         let index = match self.free_repeats.pop() {
             Some(index) => {
                 self.repeats[index] = repeat;
@@ -1370,12 +1366,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
                     }
                     ctx.rep = self.repeat;
                     self.ptr = *ptr;
-                    let Repeat {
-                        count,
-                        pattern,
-                        last_ptr,
-                        ..
-                    } = self.repeats[ctx.rep];
+                    let Repeat { count, pattern, last_ptr, .. } = self.repeats[ctx.rep];
                     ctx.count = count.wrapping_add(1);
                     if ctx.count < code[pattern + 1] as usize {
                         // not enough matches
@@ -1405,12 +1396,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
                     }
                     ctx.rep = self.repeat;
                     self.ptr = *ptr;
-                    let Repeat {
-                        count,
-                        pattern,
-                        prev,
-                        ..
-                    } = self.repeats[ctx.rep];
+                    let Repeat { count, pattern, prev, .. } = self.repeats[ctx.rep];
                     ctx.count = count.wrapping_add(1);
                     if ctx.count < code[pattern + 1] as usize {
                         // not enough matches
@@ -1580,9 +1566,7 @@ impl<'p, 't, E: Encoding> Matcher<'p, 't, E> {
                 self.repeat = ctx.rep;
                 self.ptr = *ptr;
 
-                let Repeat {
-                    pattern, last_ptr, ..
-                } = self.repeats[ctx.rep];
+                let Repeat { pattern, last_ptr, .. } = self.repeats[ctx.rep];
                 let max = code[pattern + 2];
                 if max != UNLIMITED && ctx.count >= max as usize || *ptr == last_ptr {
                     return FAIL;

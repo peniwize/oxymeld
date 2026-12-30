@@ -1,0 +1,47 @@
+# Copyright and licences of files that cannot, or should not, have a notice; see https://reuse.software/
+version = 1
+SPDX-PackageName = "Oxymeld"
+
+[[annotations]]
+path = ["reference/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["Stephen Kennedy", "Kai Willadsen", "The Meld authors"]
+SPDX-License-Identifier = "GPL-2.0-or-later AND BSD-2-Clause AND CC-BY-SA-3.0 AND CC0-1.0"
+
+[[annotations]]
+path = ["crates/oxymeld/resources/**", "crates/oxymeld/data/po/**", "crates/oxymeld/data/styles/**",
+        "crates/oxymeld/data/mime/**", "crates/oxymeld/data/gettext/**", "crates/oxymeld/data/*.gschema.xml",
+        "crates/oxymeld/data/*.desktop.in", "crates/oxymeld/data/oxymeld.1"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2002-2009 Stephen Kennedy", "2009-2024 Kai Willadsen", "The Meld authors and translators",
+                          "2026 The Oxymeld authors"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = ["crates/oxymeld/data/help/**"]
+precedence = "override"
+SPDX-FileCopyrightText = ["2012-2013 Kai Willadsen", "The Meld authors and translators", "2026 The Oxymeld authors"]
+SPDX-License-Identifier = "CC-BY-SA-3.0"
+
+[[annotations]]
+path = ["crates/oxymeld/data/help/C/figures/Oxymeld.svg", "docs/*.png"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 The Oxymeld authors"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+[[annotations]]
+path = ["crates/pyre/src/tables/names.bin"]
+SPDX-FileCopyrightText = ["1991-2025 Unicode, Inc.", "2001 Python Software Foundation"]
+SPDX-License-Identifier = "Python-2.0.1 AND Unicode-3.0"
+
+[[annotations]]
+path = ["THIRD-PARTY.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "The authors of the libraries named in the file"
+SPDX-License-Identifier = "MIT AND LGPL-2.1-or-later"
+
+[[annotations]]
+path = ["*.md", "docs/*.md", "AUTHORS", "Cargo.*", "crates/*/Cargo.toml", "crates/*/tests/**", "clippy.toml", ".cargo/**",
+        ".git*", "packaging/**"]
+SPDX-FileCopyrightText = "2026 The Oxymeld authors"
+SPDX-License-Identifier = "GPL-2.0-or-later"

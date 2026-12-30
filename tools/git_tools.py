@@ -1,4 +1,20 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# This file is part of Oxymeld.
+#
+# This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+# Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+# option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+# implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+# for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.  If not, see
+# <https://www.gnu.org/licenses/>.
+
 """Use `git difftool` and `git mergetool` with the original Meld and with this one, and compare.
 
 usage: git_tools.py [SCENARIO...]
@@ -15,8 +31,10 @@ import subprocess
 import sys
 import time
 
+import original
+
 top = pathlib.Path(__file__).resolve().parents[1]
-programs = {"python": "/usr/bin/meld", "rust": os.environ.get("MELD_RUST", str(top / "target/debug/meld"))}
+programs = {"python": original.program(), "rust": os.environ.get("OXYMELD", str(top / "target/debug/oxymeld"))}
 
 # The configuration in use by many (see `git help difftool`), and git's own support for Meld
 OWN = {"diff.tool": "meld", "difftool.prompt": "false", "merge.tool": "meld",
@@ -151,7 +169,8 @@ def side(program, name, out):
             time.sleep(0.05)
 
     def visible():
-        return xdotool("search", "--onlyvisible", "--class", "meld")
+        """Window and process: the window of the next program often gets the number of the one before."""
+        return [(w, *xdotool("getwindowpid", w)) for w in xdotool("search", "--onlyvisible", "--class", "meld")]
 
     def until(condition, timeout=12):
         end = time.monotonic() + timeout
@@ -174,13 +193,15 @@ def side(program, name, out):
         if not until(lambda: visible() or tool.poll() is not None) or tool.poll() is not None:
             print(f"window {number} did not appear")
             break
-        window = visible()[-1]
+        shown = visible()[-1]
+        window = shown[0]
         xdotool("windowsize", "--sync", window, 1000, 700, "windowmove", window, 40, 40)
         xdotool("mousemove", 1270, 1000)
         settled()
         time.sleep(0.8)
-        # Once more, in case the program has just set its own size
-        xdotool("windowsize", "--sync", window, 1000, 700, "windowmove", window, 40, 40)
+        # Once more, in case the program has just set its own size.  With --sync this would wait 15 seconds
+        # for a change if the size is right already.
+        xdotool("windowsize", window, 1000, 700, "windowmove", window, 40, 40)
         settled()
         keys, answer = keys if isinstance(keys, tuple) else (keys, [])
         for key in keys:
@@ -188,15 +209,15 @@ def side(program, name, out):
             settled()
         grab().savev(str(out / f"{number}.png"), "png", [], [])
         xdotool("key", "--clearmodifiers", "ctrl+q")
-        until(lambda: window not in visible(), 1.5)
-        if window in visible():
+        until(lambda: shown not in visible(), 1.5)
+        if shown in visible():
             settled()
             grab().savev(str(out / f"{number}-question.png"), "png", [], [])
             print(f"window {number} asks")
         for key in answer:
             xdotool("key", "--clearmodifiers", key)
             settled()
-        if not until(lambda: window not in visible()):
+        if not until(lambda: shown not in visible()):
             print(f"window {number} did not close")
             break
     try:

@@ -7,7 +7,7 @@
   IsSubclassable<OurImp> for gtk::Grid` is allowed by the orphan rule because `OurImp` is local.
 * GTK3 crates have `CompositeTemplate` but no template callbacks.  `gtk_widget_class_set_connect_func`
   exists in gtk-sys; `template.rs` uses it to dispatch `<signal handler=...>` to a Rust method.
-* Verified by `crates/meld/tests/foundation.rs`: the template's widget is found with
+* Verified by `crates/oxymeld/tests/foundation.rs`: the template's widget is found with
   `gtk_builder_get_object(builder, <type name>)`; handlers are per instance, honour `after`, return values and
   weak references; vfuncs of GtkSourceView/GtkTextView can be replaced in `class_init`.
 * While a widget is being initialised its reference is floating.  `from_glib_none` sinks it, so dropping that handle
@@ -21,7 +21,7 @@
   Use `tools/headless.sh`, which isolates display, input, D-Bus, clipboard, home directory and settings.
 * A MeldSourceView made by GtkBuilder has a bottom margin of 5 lines from the start; one made by calling the Python
   class has none until `overscroll-num-lines` changes.  Meld only does the former (except to look up a colour).
-* Run GUI tests with `tools/test.sh meld` (one Xvfb per test, in parallel).
+* Run GUI tests with `tools/test.sh oxymeld` (one Xvfb per test, in parallel).
 
 * gtk-rs: `TreeModel::iter_next`/`iter_previous` must not be used (they loop forever in release builds; see
   `treehelpers` and `clippy.toml`).  `gdk::Window::destroy()` needs `mem::forget`.  `bool::then_some(guard)`
@@ -83,6 +83,6 @@
   The rest of the CPU time is GTK measuring lines; the window can be used meanwhile.
 
 ## Test approach
-* `meld-core/tests/matcher_cases.py` generates random cases and the original's answers; 25,200 cases equal.
+* `oxymeld-core/tests/matcher_cases.py` generates random cases and the original's answers; 25,200 cases equal.
 * GUI: same C widgets, so screenshots of both programs under Xvfb can be compared pixel by pixel.
 * Use `dbus-run-session` per instance: both versions own the D-Bus name org.gnome.Meld.

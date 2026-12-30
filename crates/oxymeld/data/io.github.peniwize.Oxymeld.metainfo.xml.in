@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2013-2014 Kai Willadsen (texts taken from Meld) -->
+<!-- SPDX-FileCopyrightText: 2026 The Oxymeld authors -->
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>io.github.peniwize.Oxymeld</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-2.0-or-later AND Python-2.0.1</project_license>
+  <name>Oxymeld</name>
+  <summary>Compare and merge your files</summary>
+  <developer id="io.github.peniwize">
+    <name translate="no">The Oxymeld authors</name>
+  </developer>
+  <description>
+    <p>
+      Oxymeld is a visual diff and merge tool targeted at developers.
+      Oxymeld helps you compare files, directories, and version controlled projects.
+      It provides two- and three-way comparison of both files and directories,
+      and supports many version control systems including Git, Mercurial,
+      Bazaar and Subversion.
+    </p>
+    <p>
+      Oxymeld helps you review code changes, understand patches, and makes enormous
+      merge conflicts slightly less painful.
+    </p>
+    <p>
+      Oxymeld is inspired by Meld 3.24.1 and written in Rust, to be faster and to handle
+      very large files. It works like Meld and accepts the same command line. It is an
+      independent project that is not affiliated with Meld or GNOME.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.peniwize.Oxymeld.desktop</launchable>
+  <provides>
+    <binary>oxymeld</binary>
+    <mediatype>application/x-meld-comparison</mediatype>
+  </provides>
+  <url type="homepage">https://github.com/peniwize/oxymeld</url>
+  <url type="bugtracker">https://github.com/peniwize/oxymeld/issues</url>
+  <url type="vcs-browser">https://github.com/peniwize/oxymeld</url>
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/peniwize/oxymeld/main/docs/screenshot.png</image>
+    </screenshot>
+  </screenshots>
+  <translation type="gettext">oxymeld</translation>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release date="2026-12-29" version="1.0.0">
+      <description>
+        <p>
+          The first release: the features of Meld 3.24.1, rewritten in Rust.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>

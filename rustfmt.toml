@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 The Oxymeld authors
+# SPDX-License-Identifier: GPL-2.0-or-later
+
+use_small_heuristics = "Max"

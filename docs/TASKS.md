@@ -8,17 +8,17 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] GTK3/GtkSourceView 4 binding spike builds and runs
 - [x] Workspace created
 
-## Phase 2: meld-core
+## Phase 2: oxymeld-core
 - [x] matchers/myers, matchers/diffutil, matchers/merge (random and upstream cases equal to the original)
 - [x] undo, task scheduler, command line parser (compared with the original), shorten_names, calc_syncpoint
 - [x] pyre: Python-compatible regular expressions, filters (port of CPython's matcher; 25 tests, 3 million random cases)
-- [x] meld-vc: version control back ends (48 tests against the original on real repositories)
+- [x] oxymeld-vc: version control back ends (48 tests against the original on real repositories)
   - Fixed on purpose: Darcs and CVS repositories are recognised (the original's checks always fail)
   - Kept: the original's assignment of the sides of Subversion conflicts, although it looks wrong
 - [x] BufferLines, Syncpoints (covered by tests/filediff.rs), unified diff (400 random cases equal to difflib)
 - [x] copy2/copytree (400 cases equal, tests/folders.rs)
 
-## Phase 3: GUI foundation (`crates/meld`)
+## Phase 3: GUI foundation (`crates/oxymeld`)
 - [x] Resources in the binary, template signal handlers, subclassing of GtkSourceView (tests/foundation.rs)
 - [x] tools/headless.sh: isolated display, input, D-Bus, home directory and settings for all GUI tests
 - [x] conf, settings, style (tests/settings.rs: all schemes, light and dark, equal)
@@ -52,3 +52,11 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
       bzr, svn, cvs, darcs)
 - [x] Packaging: tools/install.sh installs the same files, byte for byte, as `meson install` of the original (except for the
       program and its resource file)
+
+## Phase 6: Oxymeld
+- [x] Own name, version, application ID, icon, "About" dialog, settings (copied from Meld once), help, translations
+- [x] Optional command `meld`: package `oxymeld-meld-link`, or `tools/install.sh --meld-link`
+- [x] Licences: notices in all source files, AUTHORS, COPYING, LICENSES, THIRD-PARTY.txt; `reuse lint` has no complaints
+- [x] README, CONTRIBUTING, CHANGELOG; `cargo fmt` and `cargo clippy` have no complaints
+- [x] Packages for Ubuntu, Fedora and Flatpak (`packaging/build.sh`), installed and used in clean containers
+      (`packaging/test.sh`: Ubuntu 22.04, 24.04, 26.04, Fedora 44, 45)

@@ -1,0 +1,124 @@
+.\" Adapted from the manual of Meld 3.24.1; see AUTHORS.
+.\" SPDX-License-Identifier: GPL-2.0-or-later
+.TH OXYMELD 1 "29 December 2026" "Oxymeld 1.0.0"
+.SH NAME
+\fBoxymeld\fP \- Visual diff and merge tool for the desktop
+.SH SYNOPSIS
+\fBoxymeld\fR [options]
+.br
+\fBoxymeld\fR [options] FILE1
+.br
+\fBoxymeld\fR [options] DIR1
+.br
+\fBoxymeld\fR [options] FILE1 FILE2 [FILE3]
+.br
+\fBoxymeld\fR [options] DIR1 DIR2 [DIR3]
+.SH DESCRIPTION
+\fBOxymeld\fR is a graphical diff viewer and merge application.  It supports 2 and 3-file diffs, recursive directory diffs, diffing
+of directories under version control (Bazaar, CVS, Darcs, Git,
+Mercurial, Subversion), as well as the ability to manually and automatically
+merge file differences.
+.SH OPTIONS
+.TP
+\fB\-\-auto-compare, \-a\fR
+.br
+Automatically compare all differing files on startup.
+.TP
+\fB\-\-auto\-merge\fR
+.br
+Automatically merge files
+.TP
+\fB\-\-comparison\-file=<file>\fR
+.br
+Load a saved comparison from an Oxymeld comparison file
+.TP
+\fB\-\-diff FILE1|DIR1 FILE2|DIR2 [FILE3|DIR3]\fR
+.br
+Create a diff tab for the given files or directories.
+Note that "\fBoxymeld\fR \-\-diff FILE1 FILE2" is functionally equivalent
+to "\fBoxymeld\fR FILE1 FILE2".  However, the \fB\-\-diff\fR argument can
+be given multiple times for one invocation of \fBoxymeld\fR which allows
+the user to automatically initiate multiple diffs when \fBoxymeld\fR starts.
+See examples below.
+.TP
+\fB\-\-help, \-h\fR
+.br
+Print application help and usage.
+.TP
+\fB\-\-label=<label>, \-L <label>\fR
+.br
+Set application window title to <label>.
+.TP
+\fB\-\-newtab, \-n\fR
+.br
+Open the comparison as a new tab in an already-running instance.
+.TP
+\fB\-\-output, \-o\fR
+.br
+Sets the save path for the middle buffer in a three-pane merge view. This is
+useful for loading the middle buffer from one file and saving it to another,
+for example in use as a version control merge helper.
+.TP
+\fB\-\-unified, \-u\fR
+.br
+Ignored for compatibility
+.TP
+\fB\-\-version\fR
+.br
+Print application version and exit.
+.SH EXAMPLES
+.TP
+\fBoxymeld\fR
+.br
+Run \fBoxymeld\fR without initiating a diff.
+.TP
+\fBoxymeld\fR FILE1
+.br
+Initiate a diff between FILE1 and the version-controlled copy of FILE1.
+.TP
+\fBoxymeld\fR DIR1
+.br
+Initiate a recursive diff between DIR1 and the version-controlled copy of DIR1.
+.TP
+\fBoxymeld\fR FILE1 FILE2
+.br
+Initiate a diff between FILE1 and FILE2.
+.TP
+\fBoxymeld\fR FILE1 FILE2 FILE3
+.br
+Initiate a 3-way diff between FILE1, FILE2, and FILE3.
+.TP
+\fBoxymeld\fR DIR1 DIR2
+.br
+Initiate a recursive diff between directory DIR1 and DIR2.
+.TP
+\fBoxymeld\fR DIR1 DIR2 DIR3
+.br
+Initiate a recursive 3-way diff between directory DIR1, DIR2, and DIR3.
+.TP
+\fBoxymeld\fR \-\-diff FILE1 FILE2 \-\-diff FILE3 FILE4
+.br
+Initiate a diff between FILE1 and FILE2, and a separate diff between FILE3 and
+FILE4.
+.SH USE WITH GIT
+Git knows how to start Meld.  To let it start \fBoxymeld\fR instead:
+.PP
+.nf
+git config \-\-global merge.tool meld
+git config \-\-global mergetool.meld.path oxymeld
+git config \-\-global diff.tool meld
+git config \-\-global difftool.meld.path oxymeld
+.fi
+.SH FILES
+The settings are separate from those of Meld.  At the first start they are taken over from there.
+.SH BUGS
+Please report problems at https://github.com/peniwize/oxymeld/issues, and not to the developers of Meld, who do not
+make Oxymeld.
+.SH AUTHORS
+The Oxymeld authors.  Oxymeld is inspired by Meld 3.24.1 (https://meld.app/) and contains work of the Meld
+authors; see the file AUTHORS.
+.SH COPYRIGHT
+Copyright \(co 2026 The Oxymeld authors.  Portions copyright \(co 2002\-2024 The Meld authors.
+.PP
+This is free software, under the GNU General Public License, version 2 or (at your option) any later version.
+There is NO WARRANTY, to the extent permitted by law.

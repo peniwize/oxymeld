@@ -1,4 +1,4 @@
-# meld-rust: root plan
+# Oxymeld: root plan
 
 This is the overarching plan.  Read this first when resuming.  Detailed task state is in
 [TASKS.md](TASKS.md); facts found by research (with their evidence) are in [FACTS.md](FACTS.md).
@@ -11,6 +11,14 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 * A drop-in replacement, above all for `git difftool` and `git mergetool`.
 * Behaviour is checked against the original with tests, never assumed.
 * Progress is documented here and in the task list, so that work can be resumed at any time.
+
+## Name, licence and packages
+
+Oxymeld has its own name and icon.  The "About" dialog says that it is inspired by Meld, with links to Meld and credits for its
+authors.  The command `meld` is an optional link.  There are packages for Ubuntu, Fedora and Flatpak.
+
+Decisions: the copyright notices stay, because the GPL depends on copyright and requires that the notices of the Meld authors
+are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the repository https://github.com/peniwize/oxymeld.
 
 ## Reference
 
@@ -26,14 +34,14 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 | --- | --- |
 | GTK 3 + GtkSourceView 4 (`gtk` 0.18, `sourceview4` 0.5) | The same C widgets as the Python version, so look and behaviour are the same rather than imitated.  A build-and-run spike passed on rustc 1.100. |
 | Reuse upstream `.ui`, CSS, icons, styles, gschema, translations | These define the UI; reusing them avoids divergence. |
-| `crates/meld-core`: no GTK | Diff engine, filters, VC, undo etc. are testable in seconds and against the Python code. |
-| `crates/meld`: the GTK application | Thin port of the widget classes. |
+| `crates/oxymeld-core`: no GTK | Diff engine, filters, VC, undo etc. are testable in seconds and against the Python code. |
+| `crates/oxymeld`: the GTK application | Thin port of the widget classes. |
 | Differential tests against the Python modules | Equality with the oracle is checked, not assumed. |
 
 ## Phases
 
 1. Setup, reference, plan.
-2. `meld-core`: matchers, merge, filters, misc, undo, VC back ends, with differential tests.
+2. `oxymeld-core`: matchers, merge, filters, misc, undo, VC back ends, with differential tests.
 3. Application shell: CLI, window, tabs, settings, preferences.
 4. File comparison (2/3 pane), gutters, link map, chunk map, find bar, patches, save paths.
 5. Folder comparison, version control view, image comparison, new-comparison tab.
@@ -44,7 +52,7 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 ## State
 
 All phases are done (2026-12-29).  Differences that remain, and those made on purpose, are in
-[DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `MELD_RUST` set to
+[DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `OXYMELD` set to
 the release program `tools/scenarios.py`, `tools/command_line.py`, `tools/git_tools.py` and
 `tools/wayland.py`.  Known gaps in what has been
 tested:

@@ -1,0 +1,32 @@
+#!/usr/bin/make -f
+# The libraries are in the folder "vendor", so nothing is downloaded.
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+export RUSTFLAGS = -C link-arg=-Wl,-z,relro,-z,now
+export PATH := $(lastword $(sort $(wildcard /usr/lib/rust-*/bin))):$(PATH)
+VENDORED = --config 'source.crates-io.replace-with="vendored"' --config 'source.vendored.directory="vendor"'
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	cargo build --release --locked --offline -p oxymeld $(VENDORED)
+
+# The tests need a display and the original Meld; they are run before a release.
+override_dh_auto_test:
+
+override_dh_auto_install:
+	tools/install.sh --no-build --prefix /usr --destdir debian/oxymeld
+	desktop-file-validate debian/oxymeld/usr/share/applications/*.desktop
+
+# This file must not be compressed: licences have to be readable as they are.
+override_dh_compress:
+	dh_compress -X.txt -XCOPYING -XAUTHORS
+
+override_dh_auto_clean:
+	rm -rf target debian/cargo-home
+
+# It deletes *.orig, but cargo checks that the libraries are complete, with their Cargo.toml.orig.
+override_dh_clean:
+	dh_clean -X.orig

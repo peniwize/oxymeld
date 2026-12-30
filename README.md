@@ -1,64 +1,84 @@
-# Meld in Rust
+# Oxymeld
 
-A port of [Meld](https://meld.app/) 3.24.1, the visual diff and merge tool, from Python to Rust.  It uses the same
-toolkit (GTK 3, GtkSourceView 4), the same window descriptions, styles, icons, settings (`org.gnome.meld`) and
-translations, and accepts the same command line, so it can replace `meld`, also for `git difftool` and
-`git mergetool`.
+Oxymeld is a visual diff and merge tool.  It compares two or three files or folders, lets you edit them and move
+changes between them, and shows the changes in working copies of Git, Mercurial, Subversion, Bazaar, CVS and Darcs.
 
-What is different on purpose is in [docs/DIFFERENCES.md](docs/DIFFERENCES.md); measurements are in
-[docs/FACTS.md](docs/FACTS.md).
+![Two versions of a file, side by side](docs/screenshot.png)
 
-## Build and install
+It is inspired by [Meld](https://meld.app/) 3.24.1 and works like it: the same windows, keys, settings and command
+line, also for `git difftool` and `git mergetool`.  It is rewritten in Rust, to be faster and to handle very large files:
 
-Needed: Rust (developed with version 1.100), a C linker and `mold` (see `.cargo/config.toml`), and the development
-files of GTK 3 and GtkSourceView 4; for the installation also `gettext` and `itstool`.  In Fedora:
+| Comparing two files | Meld 3.24.1 | Oxymeld |
+| --- | --- | --- |
+| 100,000 lines: changes are shown after | 23.3 s | 0.8 s |
+| 1,000,000 lines: changes are shown after | not within 170 s | 2.7 s |
+| 100,000 lines: memory | 268 MB | 140 MB |
 
-    sudo dnf install cargo mold gtksourceview4-devel gettext itstool
+(Measured with `tools/measure.py` on one computer; more in [docs/FACTS.md](docs/FACTS.md).)  Mistakes of the original that
+are corrected, and other differences, are listed in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
 
-To try it without installing:
+**Oxymeld is an independent project.**  It is not made or supported by the developers of Meld or by GNOME.  Please
+[report problems here](https://github.com/peniwize/oxymeld/issues), not to them.
 
-    cargo run --release -p meld -- FILE1 FILE2
+## Install
 
-To install it for all users below `/usr/local`, or somewhere else with `--prefix`:
+Oxymeld and Meld can be installed at the same time.  At its first start, Oxymeld takes over the settings of Meld; after
+that, both have their own.
 
-    cargo build --release -p meld       # as yourself
-    sudo tools/install.sh
+* **Ubuntu** 22.04 or later: `sudo apt install ./oxymeld_1.0.0-1_amd64.deb`
+* **Fedora**: `sudo dnf install ./oxymeld-1.0.0-1.fc45.x86_64.rpm`
+* **Flatpak**: `flatpak install --user oxymeld-1.0.0.flatpak`
+* **From source**: see below
 
-`/usr/local/bin` usually comes before `/usr/bin` in `PATH`, so that `meld` then is this version, and Meld of the
-distribution remains installed.  `--prefix /usr` would overwrite files of its package.
+### The command `meld` (optional)
 
-## Use with git
+To use Oxymeld wherever `meld` is called, install the package `oxymeld-meld-link`, which replaces the one of Meld, or use
+the option `--meld-link` when installing from source.
 
-As with the original, for example:
+### Use with Git
 
-    git config --global diff.tool meld
+Git knows how to start Meld; tell it to start Oxymeld instead:
+
     git config --global merge.tool meld
+    git config --global mergetool.meld.path oxymeld
+    git config --global diff.tool meld
+    git config --global difftool.meld.path oxymeld
 
-## Tests
+If you have set `mergetool.meld.cmd` or `difftool.meld.cmd`, change the name of the program there.  With Flatpak, the path is
+`~/.local/share/flatpak/exports/bin/io.github.peniwize.Oxymeld`.
 
-`tools/test.sh [PACKAGE...]` runs the tests of the Rust packages.  Many compare with the original, which must be
-installed as `/usr/bin/meld` (3.24.1).  These compare whole programs, by pictures, output and files:
+The Flatpak version contains Git, but no other version control system, and it does not take over the settings of Meld.
 
-* `tools/scenarios.py`: many situations
-* `tools/git_tools.py`: `git difftool` and `git mergetool`
-* `tools/command_line.py`: options, exit status, several instances
-* `tools/wayland.py`: some situations in a Wayland session, also with scale 2 (needs `weston`)
-* `tools/measure.py FILE FILE`: time and memory
+## Build from source
 
-`MELD_RUST` is the program to test, by default `target/debug/meld`.  All programs with windows run in
-`tools/headless.sh`, isolated from the desktop.
+Needed: Rust 1.91 or later, a C compiler, the development files of GTK 3 and GtkSourceView 4, `gettext` and `itstool`.  The
+linker `mold` is used on x86-64; without it, set `RUSTFLAGS=-Cdebuginfo=0`, which replaces the options in `.cargo/config.toml`.
 
-## Source
+    sudo dnf install cargo mold gtksourceview4-devel gettext itstool                         # Fedora
+    sudo apt install cargo-1.91 mold libgtksourceview-4-dev libglib2.0-dev-bin gettext itstool    # Ubuntu
 
-* `crates/meld`: the application; `data` and `resources` have the files taken from the original
-* `crates/meld-core`: comparison, merging, undo and others, without GTK
-* `crates/meld-vc`: version control systems
-* `crates/pyre`: Python's regular expressions, for text filters
-* `reference`: the original
-* `docs`: the plan, tasks, facts found out, and how modules were ported
+    cargo run --release -p oxymeld -- FILE1 FILE2      # try it without installing
+
+    cargo build --release -p oxymeld                   # as yourself
+    sudo tools/install.sh                              # to /usr/local; see the options at the top of the file
+    sudo tools/uninstall.sh
+
+`packaging/build.sh` makes the packages for Ubuntu, Fedora and Flatpak; `packaging/test.sh` installs and starts them in clean
+containers.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md), which also explains the tests and the folders.
 
 ## Licence
 
-GPL 2 or later ([COPYING](COPYING)), like Meld, which is copyright of Stephen Kennedy, Kai
-Willadsen and others (see the files in `reference`).  `crates/pyre` and `crates/meld-core/src/unifieddiff.rs` are derived from Python
-([LICENSE.python](LICENSE.python)).
+Copyright © 2026 The Oxymeld authors.  Portions copyright © 2002–2024 Stephen Kennedy, Kai Willadsen and the other authors
+of Meld.  See [AUTHORS](AUTHORS).
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version.  It is
+distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See [COPYING](COPYING) for details.
+
+Some parts also have other licences that are compatible with it: the texts are in [LICENSES](LICENSES), and those of the
+libraries in [THIRD-PARTY.txt](THIRD-PARTY.txt).

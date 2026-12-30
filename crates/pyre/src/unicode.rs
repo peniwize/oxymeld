@@ -1,3 +1,24 @@
+// SPDX-FileCopyrightText: 2001 Python Software Foundation
+// SPDX-FileCopyrightText: 1991-2025 Unicode, Inc.
+// SPDX-FileCopyrightText: 2026 The Oxymeld authors
+// SPDX-License-Identifier: GPL-2.0-or-later AND Python-2.0.1 AND Unicode-3.0
+//
+// This file is part of Oxymeld.  It was written in Rust in 2026, based on
+// the Unicode data of Python.
+//
+// This program is free software; you can redistribute it and/or modify it under the terms of the GNU General
+// Public License as published by the Free Software Foundation; either version 2 of the License, or (at your
+// option) any later version.
+//
+// This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the
+// implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+// for more details.
+//
+// You should have received a copy of the GNU General Public License along with this program.  If not, see
+// <https://www.gnu.org/licenses/>.
+//
+// The texts of the other licences, which apply to the parts taken over, are in the folder LICENSES.
+
 //! Character properties and names as the reference Python defines them.
 
 use crate::tables::unidata as data;
@@ -63,10 +84,7 @@ pub fn is_cased(cp: u32) -> bool {
 
 /// `re._casefix._EXTRA_CASES.get(cp)`
 pub fn extra_cases(cp: u32) -> Option<&'static [u32]> {
-    data::EXTRA_CASES
-        .binary_search_by_key(&cp, |e| e.0)
-        .ok()
-        .map(|i| data::EXTRA_CASES[i].1)
+    data::EXTRA_CASES.binary_search_by_key(&cp, |e| e.0).ok().map(|i| data::EXTRA_CASES[i].1)
 }
 
 const LEAD: &str = "G,GG,N,D,DD,R,M,B,BB,S,SS,,J,JJ,C,K,T,P,H";
@@ -104,14 +122,11 @@ pub fn lookup_name(name: &str) -> Option<u32> {
         let lead = take_syllable(&mut rest, LEAD)?;
         let vowel = take_syllable(&mut rest, VOWEL)?;
         let trail = take_syllable(&mut rest, TRAIL)?;
-        return rest
-            .is_empty()
-            .then_some(0xac00 + (lead * 21 + vowel) * 28 + trail);
+        return rest.is_empty().then_some(0xac00 + (lead * 21 + vowel) * 28 + trail);
     }
-    for (prefix, ranges) in [
-        ("CJK UNIFIED IDEOGRAPH-", &data::CJK[..]),
-        ("TANGUT IDEOGRAPH-", &data::TANGUT[..]),
-    ] {
+    for (prefix, ranges) in
+        [("CJK UNIFIED IDEOGRAPH-", &data::CJK[..]), ("TANGUT IDEOGRAPH-", &data::TANGUT[..])]
+    {
         if let Some(hex) = name.strip_prefix(prefix) {
             let valid = (4..=6).contains(&hex.len())
                 && !hex.starts_with('0')
@@ -129,9 +144,7 @@ pub fn lookup_name(name: &str) -> Option<u32> {
     let line = memchr::memmem::find_iter(names, name.as_bytes()).find(|&at| {
         (at == 0 || names[at - 1] == b'\n') && names.get(at + name.len()) == Some(&b'\t')
     })?;
-    let hex = names[line + name.len() + 1..]
-        .split(|&b| b == b'\n')
-        .next()?;
+    let hex = names[line + name.len() + 1..].split(|&b| b == b'\n').next()?;
     u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
 }
 

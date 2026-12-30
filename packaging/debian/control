@@ -1,0 +1,55 @@
+Source: oxymeld
+Section: vcs
+Priority: optional
+Maintainer: Matt Ervin <oxymeld@impsoftware.org>
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo-1.91 | cargo (>= 1.91),
+ rustc-1.91 | rustc (>= 1.91),
+ desktop-file-utils,
+ gettext,
+ itstool,
+ libglib2.0-dev-bin,
+ libgtk-3-dev,
+ libgtksourceview-4-dev
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://github.com/peniwize/oxymeld
+Vcs-Git: https://github.com/peniwize/oxymeld.git
+Vcs-Browser: https://github.com/peniwize/oxymeld
+
+Package: oxymeld
+Architecture: any
+Depends:
+ dconf-gsettings-backend | gsettings-backend,
+ gsettings-desktop-schemas,
+ ${misc:Depends},
+ ${shlibs:Depends}
+Recommends:
+ yelp
+Suggests:
+ git,
+ oxymeld-meld-link
+Description: visual diff and merge tool, compatible with Meld
+ Oxymeld compares and merges two or three files or folders, and shows the
+ changes in working copies of Git, Mercurial, Subversion, Bazaar, CVS and Darcs.
+ It can be used with "git difftool" and "git mergetool".
+ .
+ It is inspired by Meld 3.24.1, works like it, and is written in Rust to be
+ faster and to handle very large files.  It is an independent project, and both
+ can be installed at the same time.
+
+Package: oxymeld-meld-link
+Architecture: all
+Depends:
+ oxymeld (>= ${source:Version}),
+ ${misc:Depends}
+Provides:
+ meld
+Conflicts:
+ meld
+Replaces:
+ meld
+Description: use Oxymeld as "meld"
+ This makes Oxymeld available as the command "meld", for scripts and
+ configurations that use this name.  It replaces the package of Meld.
