@@ -41,6 +41,10 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
       dragging the chunk map, drag and drop, blank pane, right-to-left, translations
 - [ ] Put the picture scenarios into a script that can be repeated
 
+## Phase 4b: git
+- [x] `git difftool` and `git mergetool`: tools/git_tools.py, 15 scenarios (a usual configuration, git's built-in
+      support, automatic merge, folders, several files, unsaved changes) equal in pictures, output, exit status, files
+
 ## Phase 5: other views
 - [~] tree, cell renderers, folder comparison (agent)
 - [ ] version control view, commit/push dialogs
