@@ -10,9 +10,9 @@ line, also for `git difftool` and `git mergetool`.  It is rewritten in Rust, to 
 
 | Comparing two files | Meld 3.24.1 | Oxymeld |
 | --- | --- | --- |
-| 100,000 lines: changes are shown after | 23.3 s | 0.8 s |
-| 1,000,000 lines: changes are shown after | not within 170 s | 2.7 s |
-| 100,000 lines: memory | 268 MB | 140 MB |
+| 100,000 lines: changes are shown after | 18.2 s | 0.5 s |
+| 1,000,000 lines: changes are shown after | not within 170 s | 2.8 s |
+| 100,000 lines: memory | 268 MB | 126 MB |
 
 (Measured with `tools/measure.py` on one computer; more in [docs/FACTS.md](docs/FACTS.md).)  Mistakes of the original that
 are corrected, and other differences, are listed in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).

@@ -75,5 +75,5 @@ The entries above about pixels that are equal and Ubuntu 22.04 are about version
 - [x] Folder comparison and version control view as lists of objects (tests/dirdiff.rs, tests/vcview.rs: random cases)
 - [x] tools/command_line.py and tools/git_tools.py: equal; tools/scenarios.py (36) and tools/wayland.py (11): looked at
 - [x] Time and memory of long files and large folders (FACTS.md)
-- [x] Packages for Ubuntu 24.04 and 26.04, Fedora 44 and 45
+- [x] Packages for Ubuntu, Fedora and Flatpak, installed and used in Ubuntu 24.04 and 26.04, Fedora 44 and 45, and as Flatpak
 - [ ] Try it with screen readers

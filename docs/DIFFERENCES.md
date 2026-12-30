@@ -43,7 +43,7 @@ Folders and version control
 ## Problems of the original that are solved
 
 Performance
-* Changes in long files (over 5000 lines) are shown before GTK has measured all lines (100,000 lines: 0.8 s instead of 23 s), and the
+* Changes in long files (over 5000 lines) are shown before GTK has measured all lines (100,000 lines: 0.5 s instead of 18 s), and the
   position in the text is kept meanwhile.
 * Folders are scanned in threads and need less memory (100,000 equal files: 2.5 s instead of 77 s).
 * Memory of closed comparisons is freed.

@@ -70,15 +70,16 @@
 * 200k lines / 3k edits, matcher only: Python 0.27 s, 91 MB; Rust 0.03 s, 24 MB.  Python's matcher is not the
   bottleneck for sparse differences, so measure loading/filtering/drawing before optimising.
 
-* Whole program, two files (time until changes are shown / CPU until idle / peak memory), 2026-12-29:
+* Whole program, two files (time until changes are shown / CPU until idle / peak memory), 2026-12-30, with GTK 4:
 
   | files | Python | Rust |
   |---|---|---|
-  | 100k lines, 100 changes | 23.3 s / 22.4 s / 268 MB | 0.8 s / 12.3 s / 140 MB |
-  | 100k lines, 10k changes | 24.3 s / 25.2 s / 287 MB | 0.8 s / 11.5 s / 151 MB |
-  | 1M lines, 500 changes | not within 170 s / more than 168 s / more than 835 MB | 2.7 s / 87 s / 624 MB |
+  | 100k lines, 100 changes | 18.2 s / 18.6 s / 268 MB | 0.5 s / 9.0 s / 126 MB |
+  | 100k lines, 10k changes | 18.6 s / 19.2 s / 281 MB | 0.7 s / 10.4 s / 140 MB |
+  | 1M lines, 500 changes | not within 170 s / more than 168 s / more than 881 MB | 2.8 s / 92 s / 619 MB |
 
-  | 3M lines (130 MB each), 3k changes | not measured | 9.6 s / more than 159 s / more than 1309 MB (other tests ran meanwhile) |
+* Two folders with 200 folders and 20,000 files each, a tenth of them different: Python 10.1 s / 18.4 s / 163 MB, Rust 0.6 s /
+  0.8 s / 95 MB.
 
   The rest of the CPU time is GTK measuring lines; the window can be used meanwhile.
 

@@ -30,7 +30,8 @@ container="$limit podman run --rm -i --security-opt label=disable -v $dist:/dist
 # What is checked inside of each container, once installed
 read -r -d '' checks <<'IN'
 fail() { echo "FAILED: $*"; exit 1; }
-[ "$(xvfb-run -a oxymeld --version)" = "oxymeld $version" ] || fail version
+# Some versions of xvfb-run add the messages of the graphics driver to the output.
+[ "$(xvfb-run -a oxymeld --version | tail -n 1)" = "oxymeld $version" ] || fail version
 cd "$(mktemp -d)"
 seq 100 >a; seq 100 | sed 's/^50$/fifty/' >b
 MELD_SCREENSHOT_AND_EXIT=/tmp/shot.png xvfb-run -a dbus-run-session oxymeld a b 2>/tmp/log || fail "window: $(cat /tmp/log)"
@@ -68,7 +69,7 @@ apt-get -qq install -y /dist/oxymeld_${version}-1_amd64.deb >/tmp/install 2>&1 |
 $checks
 apt-get -qq install -y meld >/dev/null 2>&1 && [ -e /usr/bin/oxymeld ] || fail "beside Meld"
 apt-get -qq install -y /dist/oxymeld-meld-link_${version}-1_all.deb >/dev/null 2>&1 || fail "link"
-[ "\$(xvfb-run -a meld --version)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
+[ "\$(xvfb-run -a meld --version | tail -n 1)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
 [ -e /usr/share/man/man1/meld.1.gz ] || fail "manual"
 apt-get -qq purge -y oxymeld >/dev/null 2>&1
 left=\$(find /usr/bin /usr/share -iname '*oxymeld*' -not -path '/usr/share/doc/*'); [ -z "\$left" ] || fail "left: \$left"
@@ -86,7 +87,7 @@ dnf -q -y install /dist/oxymeld-${version}-1.fc$1.x86_64.rpm >/tmp/install 2>&1 
 $checks
 dnf -q -y install meld >/dev/null 2>&1 && [ -e /usr/bin/oxymeld ] || fail "beside Meld"
 dnf -q -y install --allowerasing /dist/oxymeld-meld-link-${version}-1.fc$1.noarch.rpm >/dev/null 2>&1 || fail "link"
-[ "\$(xvfb-run -a meld --version)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
+[ "\$(xvfb-run -a meld --version | tail -n 1)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
 dnf -q -y remove oxymeld >/dev/null 2>&1
 left=\$(find /usr/bin /usr/share -iname '*oxymeld*'); [ -z "\$left" ] || fail "left: \$left"
 echo "rpm on Fedora $1: ok"
