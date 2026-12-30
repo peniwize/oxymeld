@@ -29,9 +29,7 @@ use std::path::{Path, PathBuf};
 use oxymeld_core::platform::{bytes, from_bytes};
 
 use crate::process::{self, argv};
-use crate::{
-    file_arg, is_under, ospath, split_records, Conflict, Core, Plugin, Result, Runner, State, Vc,
-};
+use crate::{file_arg, ospath, split_records, Conflict, Core, Plugin, Result, Runner, State, Vc};
 
 #[derive(Clone)]
 pub struct Bazaar {
@@ -159,7 +157,7 @@ impl Vc for Bazaar {
             }
             let changed = self.core.states.iter().filter(|(path, state)| {
                 // Python bug: "folder" also includes the files of "folder2".
-                is_under(path, folder)
+                ospath::is_under(path, folder)
                     && matches!(
                         state,
                         State::Modified | State::Renamed | State::New | State::Removed
@@ -208,7 +206,8 @@ impl Vc for Bazaar {
         while branch_root.ends_with(b"\n") {
             branch_root.pop();
         }
-        let branch_root = from_bytes(branch_root);
+        // On Windows it has "/" here.
+        let branch_root = ospath::native(from_bytes(branch_root));
         let args = bzr(&["status", "-S", "--no-pending"], &[PathBuf::from(&branch_root)]);
         let output = process::output(&args, None)?;
 
@@ -272,7 +271,7 @@ impl Vc for Bazaar {
 
             let absolute = |name: &[u8]| {
                 let name = name.strip_suffix(b"/").unwrap_or(name);
-                ospath::join(&branch_root, &from_bytes(name))
+                ospath::join(&branch_root, &ospath::native(from_bytes(name)))
             };
             let mut path = absolute(name);
             let marked = path.len();

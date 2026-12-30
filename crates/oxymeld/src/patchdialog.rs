@@ -183,7 +183,7 @@ fn remove_common_folder(names: &mut [String]) {
         .char_indices()
         .find(|&(i, c)| others.iter().any(|o| !o.get(i..).is_some_and(|o| o.starts_with(c))))
         .map_or(first.len(), |(i, _)| i);
-    let folder = first[..common].rfind('/').map_or(0, |i| i + 1);
+    let folder = first[..common].rfind(std::path::is_separator).map_or(0, |i| i + 1);
     for name in names {
         name.drain(..folder);
     }

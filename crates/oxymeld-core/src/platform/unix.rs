@@ -26,6 +26,12 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus};
 
+/// Whether names of files follow the rules of Windows, with drives and `\`.
+pub const WINDOWS_NAMES: bool = false;
+
+/// Folders for temporary files, if the environment names none (as in Python's `tempfile`)
+pub const TEMP_DIRS: &[&str] = &["/tmp", "/var/tmp", "/usr/tmp", "."];
+
 /// The numbers of errors that are treated in a special way
 pub mod error_codes {
     pub const EXISTS: i32 = libc::EEXIST;

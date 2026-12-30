@@ -29,6 +29,12 @@ use windows_sys::Win32::Foundation as foundation;
 use windows_sys::Win32::Storage::FileSystem as fsys;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
+/// Whether names of files follow the rules of Windows, with drives and `\`.
+pub const WINDOWS_NAMES: bool = true;
+
+/// Folders for temporary files, if the environment names none (as in Python's `tempfile`)
+pub const TEMP_DIRS: &[&str] = &[r"c:\temp", r"c:\tmp", r"\temp", r"\tmp", "."];
+
 /// The numbers of errors that are treated in a special way
 pub mod error_codes {
     use super::foundation::*;

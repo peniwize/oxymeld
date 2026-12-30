@@ -133,7 +133,8 @@ impl Vc for Cvs {
         for file in files.iter().filter(|f| f.is_file()) {
             let relative = ospath::relpath(file.as_os_str(), root);
             let name = bytes(&relative);
-            let ends = (0..=name.len()).filter(|&i| i == name.len() || name[i] == b'/');
+            let ends =
+                (0..=name.len()).filter(|&i| i == name.len() || ospath::is_separator(name[i]));
             args.extend(ends.map(|i| ospath::join(root, &from_bytes(&name[..i])).into()));
         }
         runner(&argv![command(), "add"], &args, true, self.root());

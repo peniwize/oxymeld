@@ -22,6 +22,7 @@ pub mod line;
 pub mod matchers;
 pub mod misc;
 pub mod optparse;
+pub mod ospath;
 pub mod platform;
 pub mod syncpoints;
 pub mod task;

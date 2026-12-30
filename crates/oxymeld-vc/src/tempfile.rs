@@ -30,7 +30,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use oxymeld_core::platform::create_private;
+use oxymeld_core::platform::{create_private, TEMP_DIRS};
 
 use crate::ospath;
 
@@ -73,12 +73,12 @@ pub fn temp_dir() -> &'static Path {
             .into_iter()
             .filter_map(std::env::var_os)
             .filter(|v| !v.is_empty());
-        let fixed = ["/tmp", "/var/tmp", "/usr/tmp", "."].map(OsString::from);
+        let fixed = TEMP_DIRS.iter().map(OsString::from);
         from_env
             .chain(fixed)
             .map(|dir| PathBuf::from(ospath::abspath(&dir)))
             .find(|dir| is_usable(dir))
-            .unwrap_or_else(|| "/tmp".into())
+            .unwrap_or_else(|| TEMP_DIRS[0].into())
     })
 }
 

@@ -21,6 +21,8 @@
 //! Small helpers; the parts of `meld/misc.py` that do not need GTK.
 
 use crate::i18n::tr;
+use crate::ospath::nt;
+use crate::platform::WINDOWS_NAMES;
 
 pub fn all_same<T: PartialEq>(items: impl IntoIterator<Item = T>) -> bool {
     let mut items = items.into_iter();
@@ -28,14 +30,27 @@ pub fn all_same<T: PartialEq>(items: impl IntoIterator<Item = T>) -> bool {
     items.all(|item| item == first)
 }
 
-/// The components of a path as Python's `PurePosixPath.parts` gives them.
-fn parts(path: &str) -> Vec<&str> {
+/// The components of a path as `parts` of Python's `PurePosixPath` or `PureWindowsPath` gives them,
+/// and whether the first one is a root or a drive.
+fn parts(path: &str, windows: bool) -> (Vec<String>, bool) {
+    if windows {
+        let path = path.replace('/', r"\");
+        let (drive, root, _) = nt::splitroot(path.as_bytes());
+        let (drive, rest) = path.split_at(drive.len() + root.len());
+        // A share always has a root.
+        let is_share = drive.starts_with(r"\\") && !drive.ends_with('\\');
+        let drive = if is_share { format!(r"{drive}\") } else { drive.to_owned() };
+        let has_drive = !drive.is_empty();
+        let rest = rest.split('\\').filter(|p| !p.is_empty() && *p != ".").map(str::to_owned);
+        return (has_drive.then_some(drive).into_iter().chain(rest).collect(), has_drive);
+    }
     let root = match path.bytes().take_while(|&b| b == b'/').count() {
         0 => None,
         2 => Some("//"),
         _ => Some("/"),
     };
-    root.into_iter().chain(path.split('/').filter(|p| !p.is_empty() && *p != ".")).collect()
+    let rest = path.split('/').filter(|p| !p.is_empty() && *p != ".");
+    (root.into_iter().chain(rest).map(str::to_owned).collect(), root.is_some())
 }
 
 /// Shorten a list of paths by leaving out what they have in common.
@@ -43,19 +58,25 @@ fn parts(path: &str) -> Vec<&str> {
 /// `/tmp/foo1` and `/tmp/foo2` become `foo1` and `foo2`.  Paths with the same last component
 /// are told apart by an indicator: `/a/b/c` and `/a/d/c` become `[b] c` and `[d] c`.
 pub fn shorten_names(names: &[String]) -> Vec<String> {
-    let paths: Vec<_> = names.iter().map(|n| parts(n)).collect();
+    shorten_names_of(names, WINDOWS_NAMES)
+}
+
+/// The same for the names of any system
+#[doc(hidden)]
+pub fn shorten_names_of(names: &[String], windows: bool) -> Vec<String> {
+    let (paths, absolute): (Vec<_>, Vec<_>) = names.iter().map(|n| parts(n, windows)).unzip();
+    let same = |a: &str, b: &str| a == b || (windows && nt::same_name(a.as_bytes(), b.as_bytes()));
     let Some(first) = paths.first() else { return Vec::new() };
-    let absolute = |p: &[&str]| p.first().is_some_and(|c| c.starts_with('/'));
     // Only a proper parent counts, so the last component is never part of the common part.
     let shortest = paths.iter().map(Vec::len).min().unwrap_or(0);
     let common = (0..shortest.saturating_sub(1))
-        .take_while(|&i| paths.iter().all(|p| p[i] == first[i]))
+        .take_while(|&i| paths.iter().all(|p| same(&p[i], &first[i])))
         .count();
-    let nothing_in_common = shortest == 0 || (common == 0 && paths.iter().any(|p| absolute(p)));
+    let nothing_in_common = shortest == 0 || (common == 0 && absolute.contains(&true));
     if nothing_in_common {
         return names.to_vec();
     }
-    let last = |p: &Vec<&str>| p.last().copied().unwrap_or_default().to_owned();
+    let last = |p: &Vec<String>| p.last().cloned().unwrap_or_default();
     let basenames: Vec<String> = paths.iter().map(last).collect();
     if all_same(&basenames) {
         return paths

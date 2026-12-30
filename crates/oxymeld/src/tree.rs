@@ -740,7 +740,7 @@ pub fn is_lower(text: &str) -> bool {
 pub fn matches_search(row: &TreeRow, key: &str) -> bool {
     let ignore_case = is_lower(key);
     row.paths().into_iter().flatten().any(|path| {
-        let text = if key.contains('/') { path } else { basename(&path) };
+        let text = if key.contains(std::path::is_separator) { path } else { basename(&path) };
         let text = text.to_string_lossy();
         if ignore_case {
             text.to_lowercase().contains(key)

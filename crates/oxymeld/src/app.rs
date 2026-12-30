@@ -218,7 +218,7 @@ fn file_for_arg(
 
 fn expand_user(path: &str) -> PathBuf {
     match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
+        Some(rest) if rest.is_empty() || rest.starts_with(std::path::is_separator) => {
             let mut home = glib::home_dir().into_os_string();
             home.push(from_text(rest));
             home.into()

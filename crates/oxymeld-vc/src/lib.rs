@@ -36,6 +36,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use oxymeld_core::i18n::tr;
+pub use oxymeld_core::ospath;
 use oxymeld_core::platform::{bytes, from_bytes};
 
 pub mod bzr;
@@ -44,7 +45,6 @@ pub mod darcs;
 pub mod git;
 pub mod mercurial;
 pub mod null;
-pub mod ospath;
 mod process;
 pub mod svn;
 pub mod tempfile;
@@ -271,15 +271,6 @@ pub struct Core {
     missing: HashMap<OsString, BTreeSet<OsString>>,
 }
 
-/// Is `path` the folder `parent`, or anything in it?
-fn is_under(path: &OsStr, parent: &OsStr) -> bool {
-    let (path, parent) = (bytes(path), bytes(parent));
-    match path.strip_prefix(parent) {
-        Some(rest) => rest.is_empty() || parent.ends_with(b"/") || rest[0] == b'/',
-        None => false,
-    }
-}
-
 impl Core {
     /// The absolute path of a name that is relative to the location
     fn absolute(&self, name: &OsStr) -> OsString {
@@ -311,9 +302,9 @@ impl Core {
     /// files are listed twice. (This is hidden while the view is flattened, because the view
     /// then starts again with a new back end.)
     fn forget(&mut self, path: &OsStr) {
-        self.states.retain(|p, _| !is_under(p, path));
-        self.options.retain(|p, _| !is_under(p, path));
-        self.missing.retain(|p, _| !is_under(p, path));
+        self.states.retain(|p, _| !ospath::is_under(p, path));
+        self.options.retain(|p, _| !ospath::is_under(p, path));
+        self.missing.retain(|p, _| !ospath::is_under(p, path));
         let (folder, name) = ospath::split(path);
         if let Some(names) = self.missing.get_mut(&folder) {
             names.remove(&name);
@@ -330,15 +321,15 @@ impl Core {
         }
     }
 
-    /// The part of a path below the root
+    /// The part of a path below the root, with "/" also on Windows
     fn repo_relative(&self, plugin: Plugin, path: &Path) -> Result<OsString> {
         let mut prefix = bytes(self.root.as_os_str()).to_vec();
-        // Python bug: only the git back end considers that "/" already ends with a separator.
-        if prefix != b"/" {
-            prefix.push(b'/');
+        // Python bug: only the git back end considers that a root folder already ends with a separator.
+        if !prefix.last().is_some_and(|&c| ospath::is_separator(c)) {
+            prefix.extend_from_slice(ospath::SEPARATOR.as_bytes());
         }
         match bytes(path.as_os_str()).strip_prefix(&prefix[..]) {
-            Some(rest) => Ok(from_bytes(rest)),
+            Some(rest) => Ok(ospath::with_slashes(from_bytes(rest))),
             None => Err(VcError::InvalidPath {
                 vc: plugin.name(),
                 path: path.to_owned(),
