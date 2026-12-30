@@ -41,7 +41,7 @@ SPDX-FileCopyrightText = "The authors of the libraries named in the file"
 SPDX-License-Identifier = "MIT AND LGPL-2.1-or-later"
 
 [[annotations]]
-path = ["*.md", "docs/*.md", "AUTHORS", "Cargo.*", "crates/*/Cargo.toml", "crates/*/tests/**", "clippy.toml", ".cargo/**",
+path = ["*.md", "docs/*.md", "AUTHORS", "Cargo.*", "crates/*/Cargo.toml", "crates/*/tests/**", ".cargo/**",
         ".git*", "packaging/**"]
 SPDX-FileCopyrightText = "2026 The Oxymeld authors"
 SPDX-License-Identifier = "GPL-2.0-or-later"

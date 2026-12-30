@@ -5,8 +5,9 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 
 ## Goals
 
-* All features of Meld 3.24.1, working in the same way except for corrected mistakes, with a user interface that looks
-  and works as similarly as possible.
+* All features of Meld 3.24.1, working in the same way except for corrected mistakes.
+* The editors, and how they show changes and conflicts, look and work as much like Meld as possible.  The rest of the
+  user interface has all functions of Meld, but uses the widgets and design guidelines of GTK 4.
 * Faster and more stable, able to handle extremely large files, and with less memory where possible.
 * A drop-in replacement, above all for `git difftool` and `git mergetool`.
 * Behaviour is checked against the original with tests, never assumed.
@@ -32,8 +33,9 @@ are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the reposi
 
 | Decision | Reason |
 | --- | --- |
-| GTK 3 + GtkSourceView 4 (`gtk` 0.18, `sourceview4` 0.5) | The same C widgets as the Python version, so look and behaviour are the same rather than imitated.  A build-and-run spike passed on rustc 1.100. |
-| Reuse upstream `.ui`, CSS, icons, styles, gschema, translations | These define the UI; reusing them avoids divergence. |
+| GTK 4.14, libadwaita 1.5, GtkSourceView 5.12 or later | GTK 3 only gets corrections, and GTK 4 is the better base for macOS and Windows.  These versions are in Ubuntu 24.04, the oldest system with packages.  Version 1.0.0 used GTK 3, like Meld. |
+| Widgets are made in Rust, not from `.ui` files | Most widgets of the files of Meld do not exist in GTK 4. |
+| Reuse upstream icons, styles, gschema, translations | These define much of the UI; reusing them avoids divergence. |
 | `crates/oxymeld-core`: no GTK | Diff engine, filters, VC, undo etc. are testable in seconds and against the Python code. |
 | `crates/oxymeld`: the GTK application | Thin port of the widget classes. |
 | `oxymeld_core::platform`: what depends on the system | macOS and Windows need changes in one place only, and the compiler can check them on Linux. |
@@ -49,16 +51,20 @@ are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the reposi
 6. `git difftool` / `git mergetool` end-to-end tests on both implementations.
 7. Large files and memory: measure against Python, then optimise.
 8. Packaging (binary, desktop file, schema, icons, locale, man page), final parity audit.
+9. Platform module.
+10. GTK 4.
 
 ## State
 
-All phases are done (2026-12-29).  Differences that remain, and those made on purpose, are in
+All phases are done (1 to 8 on 2026-12-29, the others on 2026-12-30).  Differences that remain, and those made on purpose, are in
 [DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `OXYMELD` set to
 the release program `tools/scenarios.py`, `tools/command_line.py`, `tools/git_tools.py` and
 `tools/wayland.py`.  Known gaps in what has been
 tested:
 
-* Pictures of the version control view were compared for git only, not the other systems.
+* Since the port to GTK 4, pictures are compared by eye and not by the pixel.  Those of the version control view were made
+  for git only, not the other systems.
+* The tests draw in software; one picture was compared with OpenGL.  Vulkan was not tested.
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).

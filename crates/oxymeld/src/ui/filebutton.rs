@@ -101,7 +101,7 @@ impl MeldFileButton {
         let button: Self = glib::Object::new();
         button.imp().is_folder.set(is_folder);
         let (icon, tooltip) = if is_folder {
-            ("folder-open-symbolic", tr("Open folder in this pane"))
+            ("folder-open-symbolic", tr("Select folder to open in this pane"))
         } else {
             ("document-open-symbolic", tr("Open file in this pane"))
         };

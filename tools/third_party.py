@@ -51,7 +51,7 @@ for package in sorted((packages[i] for i in used), key=lambda p: p["name"]):
     folder = pathlib.Path(package["manifest_path"]).parent
     name = f"{package['name']} {package['version']} ({package['license']})"
     files = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.name.upper().startswith(("LICENSE", "COPYING", "COPYRIGHT", "UNLICENSE")))
+                   if f.is_file() and f.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "UNLICENSE")))
     # One of several licences is enough; the MIT licence is always among them.
     files = [f for f in files if "MIT" in f.name.upper()] or files
     if not files:

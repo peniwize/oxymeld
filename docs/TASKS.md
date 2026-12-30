@@ -66,3 +66,14 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
       `oxymeld-core` and `oxymeld-vc` for macOS and Windows; all tests, command line and git comparisons as before
 - [ ] Paths with drive letters and `\` in the version control back ends
 - [ ] Build, run and package on macOS and Windows
+
+## Phase 8: GTK 4
+The entries above about pixels that are equal and Ubuntu 22.04 are about version 1.0.0 with GTK 3.
+- [x] Editors, link maps, overview maps and gutters (tests/filediff.rs: random operations; tests/sourceview.rs: 586 colours
+      at places in the text and the maps, equal to the original)
+- [x] Window, tabs, menus, focus (tests/tabs.rs), dialogs (tests/dialogs.rs), preferences (tests/preferences.rs), pictures
+- [x] Folder comparison and version control view as lists of objects (tests/dirdiff.rs, tests/vcview.rs: random cases)
+- [x] tools/command_line.py and tools/git_tools.py: equal; tools/scenarios.py (36) and tools/wayland.py (11): looked at
+- [x] Time and memory of long files and large folders (FACTS.md)
+- [x] Packages for Ubuntu 24.04 and 26.04, Fedora 44 and 45
+- [ ] Try it with screen readers

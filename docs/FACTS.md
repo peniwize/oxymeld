@@ -1,21 +1,23 @@
 # Facts and design notes (each one checked, evidence in brackets)
 
-## Bindings
-* `gtk` 0.18.2 + `sourceview4` 0.5.0 build and run on rustc 1.100 [spike]. `sourceview4` 0.5 needs `gtk` 0.18, not 0.19.
-* No subclassing support in the crates for TextView, SourceView/Buffer/Map, GutterRendererText, Grid,
-  Notebook, ComboBox, MessageDialog, Alignment, Statusbar.  Possible anyway: `unsafe impl
-  IsSubclassable<OurImp> for gtk::Grid` is allowed by the orphan rule because `OurImp` is local.
-* GTK3 crates have `CompositeTemplate` but no template callbacks.  `gtk_widget_class_set_connect_func`
-  exists in gtk-sys; `template.rs` uses it to dispatch `<signal handler=...>` to a Rust method.
-* Verified by `crates/oxymeld/tests/foundation.rs`: the template's widget is found with
-  `gtk_builder_get_object(builder, <type name>)`; handlers are per instance, honour `after`, return values and
-  weak references; vfuncs of GtkSourceView/GtkTextView can be replaced in `class_init`.
-* While a widget is being initialised its reference is floating.  `from_glib_none` sinks it, so dropping that handle
-  destroys the widget (crash in `g_object_new`).  Use `from_glib_borrow` there.
-* The bindings replace `get_path_for_child` in every container class.  GTK then matches style sheets against the
-  children by path, without internal nodes, and themes look wrong (e.g. close buttons in tabs).  Every container
-  must call `subclass::keep_style_path::<Self>(class)` first in `class_init`.  [found by comparing screenshots]
-* `#[template(string = ...)]` does not compile in gtk3-macros 0.18.2; use `file` or `resource`.
+## Bindings and GTK 4
+(Up to version 1.0.0 the program used GTK 3; what was found out about that is in the history of this file.)
+* `gtk4` 0.11 with `v4_14`, `libadwaita` 0.9 with `v1_5`, `sourceview5` 0.11 with `v5_12` build on Rust 1.92 or later, and
+  with the libraries of Ubuntu 24.04 [package build].
+* Subclassing is missing in the bindings for some classes, for example GutterRendererText.  Possible anyway: `unsafe impl
+  IsSubclassable<OurImp> for X` is allowed by the orphan rule because `OurImp` is local (`subclassable!`).
+* `sourceview5::init()` must be called.  Without it all works, but the style sheet of the library is missing: the map has no
+  slider and wrong line heights, and the text no transparent background.
+* `queue_draw` of a text view does not redraw the gutter renderers beside it: each widget keeps what it has drawn.
+* After a popover is closed, GTK gives the focus to the button that opened it.  `keep_focus_after_menus` in `window.rs`
+  gives it back to the text.
+* `GtkSearchEntry` does not leave the Escape key to a popover around it; connect `stop-search`.
+* `EventControllerFocus` misses changes, so the program follows `focus-widget` of the window.
+* GTK keeps references to the widgets that had the focus as long as the object of the window exists.  Tests that check
+  whether a document is freed must drop the window as well.
+* The colour scheme "classic" of GtkSourceView 5 has pale line numbers, that of version 4 did not (`gutterrendererchunk.rs`).
+* With the Vulkan renderer and the driver of NVIDIA, GTK 4.24 sometimes hangs in Xvfb (in `gdk_vulkan_context_end_frame`).
+  `tools/headless.sh` therefore draws in software.
 * `xvfb-run` sets only DISPLAY.  In a Wayland session GTK then still uses the user's desktop, so also set
   `GDK_BACKEND=x11` and unset `WAYLAND_DISPLAY`.  `xvfb-run -a` also races when several are started at once.
   Use `tools/headless.sh`, which isolates display, input, D-Bus, clipboard, home directory and settings.
@@ -59,8 +61,6 @@
   `glib::idle_add_local_once` in the task.
 * `gtk_window_show` gives the focus to the first sensitive widget, so disabling actions before the window is shown
   moves the focus.
-* The type of a column in a template must exist before `bind_template`: "PyObject" in `vcview.ui` is a boxed type
-  that `vcview.rs` registers under this name.
 * The version control view finds repositories in all folders above.  Tests must not have their repositories below
   this one, or commands run here; `tests/vcview.rs` checks this.
 * `history.ini` has Python's `unicode-escape` for texts, and is read in the order of the keys (item10 before item2).
@@ -84,5 +84,6 @@
 
 ## Test approach
 * `oxymeld-core/tests/matcher_cases.py` generates random cases and the original's answers; 25,200 cases equal.
-* GUI: same C widgets, so screenshots of both programs under Xvfb can be compared pixel by pixel.
+* GUI: the same operations in both programs, then states, texts and colours at places are compared.  Pictures are put side by
+  side and looked at.
 * Use `dbus-run-session` per instance: both versions own the D-Bus name org.gnome.Meld.

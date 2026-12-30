@@ -5,8 +5,10 @@ change, normally the GPL, version 2 or later.  You keep the copyright; there is 
 
 ## Rules
 
-* Oxymeld works like Meld 3.24.1.  A deliberate difference needs a reason and an entry in
-  [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+* Oxymeld has the functions of Meld 3.24.1, and its editors, with everything that shows changes, look and work like those of
+  Meld.  The rest of the user interface follows the design guidelines of GNOME for GTK 4.  Any other deliberate difference
+  needs a reason and an entry in [docs/DIFFERENCES.md](docs/DIFFERENCES.md).
+* The program must build with GTK 4.14, libadwaita 1.5 and GtkSourceView 5.12, the versions of Ubuntu 24.04.
 * Add or extend a test for every change of behaviour, and an entry in [CHANGELOG.md](CHANGELOG.md).
 * `cargo fmt --check` and `cargo clippy --workspace --all-targets` show nothing to change.
 * Never change `reference`: it is the source of Meld, which tests use.
@@ -37,7 +39,8 @@ Types keep the names that they have in Meld, such as `MeldWindow`, so that the t
 ## Tests
 
 `tools/test.sh [PACKAGE...]` runs the tests of the Rust packages.  Many compare with Meld, which must be installed as
-`/usr/bin/meld` (3.24.1).  These compare whole programs, by pictures, output and files:
+`/usr/bin/meld` (3.24.1).  These run both programs in the same way.  They compare the output and files, and
+put pictures side by side in `target/compare`, which are to be looked at:
 
 * `tools/scenarios.py`: many situations
 * `tools/git_tools.py`: `git difftool` and `git mergetool`

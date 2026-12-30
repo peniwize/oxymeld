@@ -1,6 +1,7 @@
 # Differences from Meld 3.24.1
 
-Everything else is meant to be the same; please treat other differences as mistakes.  "Original" is the Python version.
+Everything else is meant to work the same way; please treat other differences as mistakes.  "Original" is the Python
+version.
 
 ## Name and settings
 
@@ -11,6 +12,33 @@ Everything else is meant to be the same; please treat other differences as mista
   gets them with the name `io.github.peniwize.Oxymeld.Keys:/io/github/peniwize/Oxymeld/`.
 * Started through a link called `meld`, it uses this name in its messages, and `--version` prints
   `meld 3.24.1 (Oxymeld 1.0.0)`.
+
+## User interface: GTK 4 instead of GTK 3
+
+The editors look and work like those of Meld: the colours of changes, the curves between the panes, the buttons to copy
+changes, the overview maps, the keys.  Around them, the widgets and design of GTK 4 and libadwaita are used:
+
+Window and dialogs
+* The appearance follows the light or dark mode of the system.  The default colour scheme changes with it; other schemes stay
+  as they are chosen.
+* The title of the window is that of the comparison; the original always shows the name of the program.
+* Dialogs are inside of the window.  Questions are asked without stopping the rest of the program.
+* Tabs are those of libadwaita, also with its keys, such as Alt+1.  Their menu has "Move tab left", "Move tab right"
+  and "Close Tab".
+* The keyboard shortcuts also list Ctrl+Page Up and Ctrl+Page Down.
+* The lists of filters and columns in the preferences have buttons in each row, and rows can be dragged.
+
+Editors
+* The map with the text of the file draws letters as blocks, as GtkSourceView 5 does.
+* The colour schemes that come with GtkSourceView 5 have small changes, such as other colours for line numbers.
+
+Folders and version control
+* Rows for files that do not exist in a pane show no size, time or permissions.
+* The first pane selects the top folder after a scan.  Collapsing a folder with the cursor inside selects the folder.  After
+  deleting, the cursor moves on but nothing is selected; copied files stay selected.
+* The version control view, too, restores the expanded subfolders when a folder is expanded again.
+* The next operation waits until the user has closed the message about an error while copying or deleting.
+* "Delete" is disabled in the version control view while files are being deleted.
 
 ## Problems of the original that are solved
 

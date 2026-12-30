@@ -218,7 +218,7 @@ mod imp {
                 gear_menu_button: gtk::MenuButton::builder()
                     .focus_on_click(false)
                     .icon_name("open-menu-symbolic")
-                    .tooltip_text(tr("Main Menu"))
+                    .tooltip_text(tr("Open menu"))
                     .build(),
                 conflict_buttons: linked([conflicts[0].upcast_ref(), conflicts[1].upcast_ref()]),
                 spinner: gtk::Spinner::builder().visible(false).build(),
@@ -301,9 +301,9 @@ mod imp {
                 glib::Propagation::Stop
             });
             tabs.set_menu_model(Some(&menu(&[
-                (tr("Move _Left"), "win.move-tab-left"),
-                (tr("Move _Right"), "win.move-tab-right"),
-                (tr("_Close"), "win.close-tab"),
+                (tr("Move tab left"), "win.move-tab-left"),
+                (tr("Move tab right"), "win.move-tab-right"),
+                (tr("Close Tab"), "win.close-tab"),
             ])));
             let weak = obj.downgrade();
             tabs.connect_setup_menu(move |tabs, page| {

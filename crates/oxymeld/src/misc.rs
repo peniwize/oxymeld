@@ -76,7 +76,8 @@ pub async fn ask(dialog: adw::AlertDialog, parent: Option<&impl IsA<gtk::Widget>
 ///
 /// `primary` must be plain text, `secondary` valid markup.
 pub async fn show_error(parent: Option<&impl IsA<gtk::Widget>>, primary: &str, secondary: &str) {
-    let close = oxymeld_core::i18n::tr("_Close");
+    // A text of GTK, which has it in more languages
+    let close = gtk::glib::dgettext(Some("gtk40"), "_Close");
     let answers = [(CANCEL, &close[..], ResponseAppearance::Default)];
     ask(question(primary, secondary, &answers), parent).await;
 }
