@@ -83,7 +83,7 @@ impl RecentFiles {
     fn new() -> Rc<Self> {
         let exe = std::env::current_exe().unwrap_or_else(|_| "oxymeld".into());
         let recent = Rc::new(RecentFiles {
-            manager: gtk::RecentManager::default().unwrap_or_default(),
+            manager: gtk::RecentManager::default(),
             dir: glib::user_data_dir().join("oxymeld"),
             app_exec: exe.to_string_lossy().into_owned(),
             stored: RefCell::default(),
@@ -145,15 +145,15 @@ impl RecentFiles {
             };
             format!("{} {path}", tr("Version control:"))
         };
-        let data = gtk::RecentData {
-            display_name: Some(display_name),
-            description: Some(format!("{} comparison\n{}", kind.as_str(), uris.join(", "))),
-            mime_type: MIME_TYPE.to_owned(),
-            app_name: "Oxymeld".to_owned(),
-            app_exec: format!("{} --comparison-file %u", self.app_exec),
-            groups: Vec::new(),
-            is_private: true,
-        };
+        let data = gtk::RecentData::new(
+            Some(&display_name),
+            Some(&format!("{} comparison\n{}", kind.as_str(), uris.join(", "))),
+            MIME_TYPE,
+            "Oxymeld",
+            &format!("{} --comparison-file %u", self.app_exec),
+            &[],
+            true,
+        );
         self.manager.add_full(&uri, &data);
     }
 
@@ -184,15 +184,22 @@ impl RecentFiles {
 
     fn items(&self) -> Vec<gtk::RecentInfo> {
         let mut items = self.manager.items();
-        items.retain(|i| i.mime_type().is_some_and(|m| m == MIME_TYPE));
+        items.retain(|i| i.mime_type() == MIME_TYPE);
         items
+    }
+
+    /// The names and URIs of the stored comparisons, the last one first.
+    pub fn names(&self) -> Vec<(String, String)> {
+        let mut items: Vec<_> = self.items().into_iter().filter(|i| i.exists()).collect();
+        items.sort_by_key(|i| std::cmp::Reverse(i.modified().to_unix()));
+        items.iter().map(|i| (i.display_name().into(), i.uri().into())).collect()
     }
 
     /// Remove entries without a file and files without an entry.
     fn clean(&self) {
         let mut listed = Vec::new();
         for item in self.items() {
-            let Some(uri) = item.uri() else { continue };
+            let uri = item.uri();
             if item.exists() {
                 listed.extend(gio::File::for_uri(&uri).path());
             } else {
@@ -211,7 +218,7 @@ impl RecentFiles {
     fn update(&self) {
         let mut stored = HashMap::new();
         for item in self.items().into_iter().filter(|i| i.exists()) {
-            let Some(uri) = item.uri() else { continue };
+            let uri = item.uri();
             if let Ok((kind, files)) = self.read(&uri) {
                 let uris = files.iter().map(|f| f.uri().into()).collect();
                 stored.insert((kind, uris), uri.into());

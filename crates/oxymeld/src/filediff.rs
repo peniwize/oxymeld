@@ -31,34 +31,36 @@ mod view;
 use crate::actiongutter::{ActionGutter, ActionMode};
 use crate::buffer::{BufferAction, MeldBuffer};
 use crate::bufferlines::BufferLines;
-use crate::chunkmap::TextViewChunkMap;
+use crate::chunkmap::{text_map, ChunkMap};
+use crate::diffgrid::DiffGrid;
 use crate::externalhelpers::open_files_external;
 use crate::gutterrendererchunk::GutterRendererChunkLines;
 use crate::inlinematcher::InlineMatcher;
 use crate::linkmap::LinkMap;
-use crate::melddoc::{DocBase, DocImpl, MeldDoc, Meta};
-use crate::menuhelpers::replace_menu_section;
+use crate::melddoc::{CloseFuture, DocBase, DocImpl, MeldDoc, Meta};
+use crate::menuhelpers::menu;
+use crate::misc::{guard, spawn};
 use crate::patchdialog::PatchDialog;
 use crate::recent::{Comparison, RecentType};
 use crate::settings::{bind_settings_view, meld_settings};
 use crate::sourceview::{MeldSourceMap, MeldSourceView};
-use crate::template::{self, child, guard, TemplateCallbacks};
 use crate::ui::filebutton::MeldFileButton;
 use crate::ui::findbar::FindBar;
-use crate::ui::gtkutil::{attach_menu, property_action};
+use crate::ui::gtkutil::{popup_menu, property_action};
 use crate::ui::msgarea::MsgAreaController;
 use crate::ui::pathlabel::PathLabel;
 use crate::ui::statusbar::MeldStatusBar;
-use glib::subclass::InitializingObject;
 use glib::Properties;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib, CompositeTemplate};
+use gtk::{gdk, gio, glib, Orientation};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::matchers::diffutil::{Differ, MergedChunk};
 use oxymeld_core::syncpoints::{SyncpointAction, Syncpoints};
 use oxymeld_core::undo::{UndoEvent, UndoSequence};
 use pyre::filters::FilterEntry;
+use sourceview5::prelude::{MapExt as _, ViewExt as _};
+use std::array::from_fn;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -78,54 +80,183 @@ const MSG_SLOW_HIGHLIGHT: u32 = 1;
 const MSG_SYNCPOINTS: u32 = 2;
 const MSG_LINE_TOO_LONG: u32 = 3;
 
-/// The widgets of the template, by pane.
+/// The widgets, by pane.
 pub struct Widgets {
     actiongutter: [ActionGutter; 4],
     dummy_toolbar_actiongutter: [gtk::Widget; 4],
-    chunkmap: [TextViewChunkMap; 3],
-    chunkmap_hbox: gtk::Widget,
+    chunkmap: [ChunkMap; 3],
+    chunkmap_hbox: gtk::Box,
     linkmap: [LinkMap; 2],
     dummy_toolbar_linkmap: [gtk::Widget; 2],
     file_open_button: [MeldFileButton; 3],
     file_save_button: [gtk::Button; 3],
-    file_toolbar: [gtk::Widget; 3],
+    file_toolbar: [gtk::CenterBox; 3],
     filelabel: [PathLabel; 3],
-    grid: gtk::Grid,
     msgarea_mgr: [MsgAreaController; 3],
     readonlytoggle: [gtk::ToggleButton; 3],
     scrolledwindow: [gtk::ScrolledWindow; 3],
     sourcemap: [MeldSourceMap; 3],
-    sourcemap_hbox: gtk::Widget,
+    sourcemap_hbox: gtk::Box,
     statusbar: [MeldStatusBar; 3],
     textview: [MeldSourceView; 3],
-    vbox: [gtk::Widget; 3],
+    vbox: [gtk::Box; 3],
+    /// The parts of the column at the right
+    overview: [gtk::Revealer; 3],
+    findbar: FindBar,
 }
 
-/// Names of single children, and how many there are of the numbered ones
-const CHILDREN: [(&str, usize); 22] = [
-    ("actiongutter", 4),
-    ("dummy_toolbar_actiongutter", 4),
-    ("chunkmap", 3),
-    ("chunkmap_hbox", 0),
-    ("linkmap", 2),
-    ("dummy_toolbar_linkmap", 2),
-    ("file_open_button", 3),
-    ("file_save_button", 3),
-    ("file_toolbar", 3),
-    ("filelabel", 3),
-    ("grid", 0),
-    ("msgarea_mgr", 3),
-    ("readonlytoggle", 3),
-    ("scrolledwindow", 3),
-    ("sourcemap", 3),
-    ("sourcemap_hbox", 0),
-    ("statusbar", 3),
-    ("textview", 3),
-    ("vbox", 3),
-    ("toolbar_sourcemap_revealer", 0),
-    ("sourcemap_revealer", 0),
-    ("statusbar_sourcemap_revealer", 0),
-];
+/// The columns of the panes in the grid
+const PANE_COLUMN: [usize; 3] = [0, 4, 8];
+/// For each gutter the panes from which and to which its buttons copy, and its column
+const GUTTERS: [(usize, usize, usize); 4] = [(0, 1, 1), (1, 0, 3), (1, 2, 5), (2, 1, 7)];
+
+fn revealer(child: &impl IsA<gtk::Widget>) -> gtk::Revealer {
+    let slide = gtk::RevealerTransitionType::SlideRight;
+    gtk::Revealer::builder().child(child).transition_type(slide).reveal_child(true).build()
+}
+
+/// An empty part of a bar that goes through all columns
+fn bar_part(css_class: &str) -> gtk::Widget {
+    gtk::Box::builder().css_classes([css_class]).build().upcast()
+}
+
+impl Widgets {
+    /// Create the widgets and arrange them in the grid.
+    fn new(doc: &FileDiff, grid: &DiffGrid) -> Self {
+        let textview: [MeldSourceView; 3] = from_fn(|_| glib::Object::new());
+        let scrolledwindow = textview.each_ref().map(|view| {
+            gtk::ScrolledWindow::builder().child(view).hexpand(true).vexpand(true).build()
+        });
+        let adjustments = scrolledwindow.each_ref().map(|s| s.vadjustment());
+        let msgarea_mgr: [MsgAreaController; 3] = from_fn(|_| Default::default());
+        let vbox = from_fn(|i| {
+            let vbox = gtk::Box::new(Orientation::Vertical, 0);
+            vbox.append(&msgarea_mgr[i]);
+            vbox.append(&scrolledwindow[i]);
+            grid.attach(&vbox, (PANE_COLUMN[i], 1), (1, 1));
+            vbox
+        });
+
+        let readonlytoggle = from_fn(|_| {
+            gtk::ToggleButton::builder()
+                .icon_name("changes-prevent-symbolic")
+                .visible(false)
+                .tooltip_text(tr("This file can not be written to. You may click here to unlock \
+                    this file and make changes anyway, but these changes must be saved to a new \
+                    file."))
+                .build()
+        });
+        let file_save_button = from_fn(|_| {
+            gtk::Button::builder()
+                .icon_name("document-save-symbolic")
+                .tooltip_text(tr("Save file in this pane"))
+                .build()
+        });
+        let file_open_button = from_fn(|_| MeldFileButton::new(false));
+        let filelabel = from_fn(|_| PathLabel::default());
+        let file_toolbar = from_fn(|i| {
+            let start = gtk::Box::new(Orientation::Horizontal, 6);
+            start.append(&readonlytoggle[i]);
+            start.append(&file_save_button[i]);
+            let center = gtk::Box::builder().css_classes(["linked"]).build();
+            center.append(&file_open_button[i]);
+            center.append(&filelabel[i]);
+            let bar = gtk::CenterBox::builder()
+                .start_widget(&start)
+                .center_widget(&center)
+                .css_classes(["meld-actionbar"])
+                .build();
+            grid.attach(&bar, (PANE_COLUMN[i], 0), (1, 1));
+            bar
+        });
+        let toolbar_part = |column| {
+            let part = bar_part("meld-actionbar");
+            grid.attach(&part, (column, 0), (1, 1));
+            part
+        };
+        let dummy_toolbar_actiongutter = GUTTERS.map(|(_, _, column)| toolbar_part(column));
+        let dummy_toolbar_linkmap = [2, 6].map(toolbar_part);
+
+        let actiongutter = GUTTERS.map(|(from, to, column)| {
+            let direction =
+                if from < to { gtk::TextDirection::Ltr } else { gtk::TextDirection::Rtl };
+            let gutter = ActionGutter::new(&textview[from], &textview[to], direction);
+            grid.attach(&gutter, (column, 1), (1, 1));
+            gutter
+        });
+        let linkmap = [2, 6].map(|column| {
+            let map = LinkMap::default();
+            map.set_width_request(50);
+            grid.attach(&map, (column, 1), (1, 1));
+            map
+        });
+
+        let sourcemap_hbox =
+            gtk::Box::builder().spacing(2).css_classes(["sourcemap-container"]).build();
+        let sourcemap = from_fn(|i| {
+            let map: MeldSourceMap = glib::Object::new();
+            map.set_view(&textview[i]);
+            sourcemap_hbox.append(&map);
+            map
+        });
+        let chunkmap_hbox =
+            gtk::Box::builder().spacing(2).css_classes(["sourcemap-container"]).build();
+        let chunkmap = from_fn(|pane| {
+            let weak = doc.downgrade();
+            let map = text_map(&textview[pane], &adjustments, pane, move || {
+                let Some(doc) = weak.upgrade() else { return Vec::new() };
+                let differ = doc.imp().differ.borrow();
+                differ.single_changes(pane).collect()
+            });
+            chunkmap_hbox.append(&map);
+            map
+        });
+        let maps = gtk::Box::new(Orientation::Horizontal, 0);
+        maps.append(&sourcemap_hbox);
+        maps.append(&chunkmap_hbox);
+
+        let findbar = FindBar::default();
+        grid.attach(&findbar, (0, 2), (10, 1));
+        let statusbar = from_fn(|i| {
+            let bar = MeldStatusBar::default();
+            grid.attach(&bar, (PANE_COLUMN[i], 3), (1, 1));
+            bar
+        });
+        for column in [1, 5] {
+            grid.attach(&bar_part("meld-status-bar"), (column, 3), (3, 1));
+        }
+        let overview = [
+            revealer(&bar_part("meld-actionbar")),
+            revealer(&maps),
+            revealer(&bar_part("meld-status-bar")),
+        ];
+        for (part, row) in overview.iter().zip([0, 1, 3]) {
+            grid.attach(part, (9, row), (1, 1));
+        }
+        Widgets {
+            actiongutter,
+            dummy_toolbar_actiongutter,
+            chunkmap,
+            chunkmap_hbox,
+            linkmap,
+            dummy_toolbar_linkmap,
+            file_open_button,
+            file_save_button,
+            file_toolbar,
+            filelabel,
+            msgarea_mgr,
+            readonlytoggle,
+            scrolledwindow,
+            sourcemap,
+            sourcemap_hbox,
+            statusbar,
+            textview,
+            vbox,
+            overview,
+            findbar,
+        }
+    }
+}
 
 /// Position of the cursor in the pane that has, or had, the focus.
 #[derive(Clone, Copy, Debug, Default)]
@@ -144,9 +275,8 @@ struct CursorDetails {
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate, Properties)]
+    #[derive(Default, Properties)]
     #[properties(wrapper_type = super::FileDiff)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/filediff.ui")]
     pub struct FileDiff {
         pub base: DocBase,
         #[property(get, set)]
@@ -175,9 +305,7 @@ mod imp {
         pub(super) meta: RefCell<Meta>,
         pub(super) middle_saved: Cell<bool>,
         pub(super) label_text: RefCell<String>,
-        pub(super) findbar: OnceCell<FindBar>,
-        pub(super) toolbar: OnceCell<(gtk::Widget, gtk::MenuButton)>,
-        pub(super) popup_menu: RefCell<Option<(gio::Menu, gtk::Menu)>>,
+        pub(super) toolbar: OnceCell<gtk::Widget>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
 
         pub(super) buffer_handlers: RefCell<Vec<(MeldBuffer, glib::SignalHandlerId)>>,
@@ -200,30 +328,7 @@ mod imp {
         type Interfaces = (MeldDoc,);
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             class.set_css_name("meld-file-diff");
-            ActionGutter::ensure_type();
-            TextViewChunkMap::ensure_type();
-            crate::diffgrid::DiffGrid::ensure_type();
-            LinkMap::ensure_type();
-            MeldFileButton::ensure_type();
-            MeldSourceMap::ensure_type();
-            MeldSourceView::ensure_type();
-            MeldStatusBar::ensure_type();
-            MsgAreaController::ensure_type();
-            PathLabel::ensure_type();
-            template::bind::<Self>(class);
-            template::bind_children::<Self>(
-                class,
-                CHILDREN.iter().flat_map(|&(name, count)| {
-                    let number = move |i| format!("{name}{i}");
-                    (count == 0).then(|| name.to_owned()).into_iter().chain((0..count).map(number))
-                }),
-            );
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
         }
     }
 
@@ -237,19 +342,7 @@ mod imp {
         }
     }
 
-    impl WidgetImpl for FileDiff {
-        fn realize(&self) {
-            self.parent_realize();
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/filediff-menus.ui");
-            let menu = builder.object::<gio::Menu>("file-copy-actions-menu");
-            if let (Some(menu), Some((_, button))) = (menu, self.toolbar.get()) {
-                button.set_popover(Some(&gtk::Popover::from_model(Some(button), &menu)));
-            }
-        }
-    }
-
-    impl ContainerImpl for FileDiff {}
+    impl WidgetImpl for FileDiff {}
     impl BoxImpl for FileDiff {}
 
     impl DocImpl for FileDiff {
@@ -265,7 +358,7 @@ mod imp {
         }
 
         fn toolbar_actions(&self) -> Option<gtk::Widget> {
-            self.toolbar.get().map(|t| t.0.clone())
+            self.toolbar.get().cloned()
         }
 
         fn filter_visibility(&self) -> (bool, bool, bool) {
@@ -301,101 +394,21 @@ mod imp {
             self.obj().set_pane_labels(labels);
         }
 
-        fn on_delete_event(&self) -> gtk::ResponseType {
-            self.obj().close_if_possible()
-        }
-    }
-
-    impl TemplateCallbacks for FileDiff {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            let obj = self.obj();
-            let widget = args[0].get::<gtk::Widget>().ok()?;
-            let event = || args.get(1)?.get::<gdk::Event>().ok();
-            let pane = || obj.widgets().textview.iter().position(|v| *v == widget);
-            match handler {
-                "on_key_event" => obj.on_key_event(&event()?),
-                "on_textview_focus_in_event" => obj.on_focus_in(pane()?),
-                "on_textview_focus_out_event" => obj.on_focus_out(),
-                "on_textview_button_press_event" => {
-                    let event = event()?;
-                    let button = event.downcast_ref::<gdk::EventButton>()?.button();
-                    if button == 3 {
-                        obj.show_popup_menu(pane()?, Some(&event));
-                        return Some(true.to_value());
-                    }
-                }
-                "on_textview_popup_menu" => {
-                    obj.show_popup_menu(pane()?, None);
-                    return Some(true.to_value());
-                }
-                "on_scrolledwindow_size_allocate" => {
-                    let w = self.widgets.get()?;
-                    let index = w.scrolledwindow.iter().position(|s| *s == widget)?;
-                    if index < 2 {
-                        w.linkmap[0].queue_draw();
-                    }
-                    if index > 0 {
-                        w.linkmap[1].queue_draw();
-                    }
-                }
-                "on_linkmap_scroll_event" => {
-                    let direction = event()?.downcast_ref::<gdk::EventScroll>()?.direction();
-                    obj.next_diff(direction, true);
-                }
-                "on_file_save_button_clicked" => {
-                    let index = obj.widgets().file_save_button.iter().position(|b| *b == widget)?;
-                    obj.save_file(index, false, false);
-                }
-                "on_file_selected" => {
-                    let index = args[1].get::<i32>().ok()? as usize;
-                    let file = args[2].get::<gio::File>().ok()?;
-                    if obj.check_unsaved_changes(&[0, 1, 2]) {
-                        obj.set_file(index, &file, None);
-                    }
-                }
-                "on_readonly_button_toggled" => {
-                    // Also emitted while the template is being built
-                    let toggles = &self.widgets.get()?.readonlytoggle;
-                    let index = toggles.iter().position(|b| *b == widget)?;
-                    obj.set_pane_editable(index, !toggles[index].is_active());
-                }
-                _ => unreachable!("handler {handler}"),
-            }
-            None
+        fn on_delete_event(&self) -> CloseFuture {
+            let obj = self.obj().clone();
+            Box::pin(async move { obj.close_if_possible().await })
         }
     }
 
     impl FileDiff {
         /// Connect everything.  Only called once, by the constructor.
         pub(super) fn set_up(&self, num_panes: usize, mode: FileComparisonMode) {
-            fn all<C: IsA<glib::Object>, const N: usize>(
-                obj: &super::FileDiff,
-                name: &str,
-            ) -> [C; N] {
-                std::array::from_fn(|i| child(obj, &format!("{name}{i}")))
-            }
             let obj = &*self.obj();
-            let widgets = self.widgets.get_or_init(|| Widgets {
-                actiongutter: all(obj, "actiongutter"),
-                dummy_toolbar_actiongutter: all(obj, "dummy_toolbar_actiongutter"),
-                chunkmap: all(obj, "chunkmap"),
-                chunkmap_hbox: child(obj, "chunkmap_hbox"),
-                linkmap: all(obj, "linkmap"),
-                dummy_toolbar_linkmap: all(obj, "dummy_toolbar_linkmap"),
-                file_open_button: all(obj, "file_open_button"),
-                file_save_button: all(obj, "file_save_button"),
-                file_toolbar: all(obj, "file_toolbar"),
-                filelabel: all(obj, "filelabel"),
-                grid: child(obj, "grid"),
-                msgarea_mgr: all(obj, "msgarea_mgr"),
-                readonlytoggle: all(obj, "readonlytoggle"),
-                scrolledwindow: all(obj, "scrolledwindow"),
-                sourcemap: all(obj, "sourcemap"),
-                sourcemap_hbox: child(obj, "sourcemap_hbox"),
-                statusbar: all(obj, "statusbar"),
-                textview: all(obj, "textview"),
-                vbox: all(obj, "vbox"),
-            });
+            obj.set_orientation(Orientation::Vertical);
+            let grid = DiffGrid::default();
+            grid.set_vexpand(true);
+            let widgets = self.widgets.get_or_init(|| Widgets::new(obj, &grid));
+            obj.append(&grid);
             bind_settings_view(
                 obj,
                 &[
@@ -444,7 +457,7 @@ mod imp {
                 })));
 
             self.create_actions();
-            self.create_menus();
+            let _ = self.toolbar.set(create_toolbar());
             obj.create_text_filters();
             let weak = obj.downgrade();
             let handler = meld_settings().connect_local("text-filters-changed", false, move |_| {
@@ -456,14 +469,8 @@ mod imp {
             });
             self.settings_handler.replace(Some(handler));
 
-            // Because of how the grid is packed, there are three revealers for the overview.
-            for name in
-                ["toolbar_sourcemap_revealer", "sourcemap_revealer", "statusbar_sourcemap_revealer"]
-            {
-                let revealer: gtk::Revealer = child(obj, name);
-                obj.bind_property("show-overview-map", &revealer, "reveal-child")
-                    .sync_create()
-                    .build();
+            for part in &widgets.overview {
+                obj.bind_property("show-overview-map", part, "reveal-child").sync_create().build();
             }
             obj.connect_overview_map_style_notify(|obj| obj.update_overview_map_style());
             obj.update_overview_map_style();
@@ -472,10 +479,6 @@ mod imp {
                 self.set_up_buffer(pane, undo);
             }
             obj.update_text_actions();
-
-            let findbar = FindBar::default();
-            widgets.grid.attach(&findbar, 0, 2, 10, 1);
-            let _ = self.findbar.set(findbar);
 
             obj.set_num_panes(num_panes);
             for pane in 0..3 {
@@ -488,22 +491,15 @@ mod imp {
                     .bidirectional()
                     .build();
             }
-            for gutter in &widgets.actiongutter {
+            for (gutter, (from, to, _)) in widgets.actiongutter.iter().zip(GUTTERS) {
                 let weak = obj.downgrade();
-                let find = |view: Option<MeldSourceView>| {
-                    widgets.textview.iter().position(|v| Some(v) == view.as_ref())
-                };
-                let (Some(from), Some(to)) =
-                    (find(gutter.source_view()), find(gutter.target_view()))
-                else {
-                    continue;
-                };
                 gutter.set_action_handler(move |action, chunk| {
                     if let Some(obj) = weak.upgrade() {
-                        guard(|| obj.run_chunk_action(action, from, to, chunk));
+                        obj.run_chunk_action(action, from, to, chunk);
                     }
                 });
             }
+            self.connect_input();
 
             let weak = obj.downgrade();
             undo.set_listener(move |event| {
@@ -623,25 +619,52 @@ mod imp {
                 });
                 actions.add_action(&action);
             }
-            let text_filter =
-                gio::SimpleAction::new_stateful("text-filter", None, &false.to_variant());
-            actions.add_action(&text_filter);
         }
 
-        fn create_menus(&self) {
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/filediff-menus.ui");
-            if let Some(model) = builder.object::<gio::Menu>("filediff-context-menu") {
-                let menu = gtk::Menu::from_model(&model);
-                attach_menu(&menu, &*self.obj());
-                self.popup_menu.replace(Some((model, menu)));
-            }
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/filediff-actions.ui");
-            let toolbar = builder.object::<gtk::Widget>("view-toolbar");
-            let button = builder.object::<gtk::MenuButton>("copy_action_button");
-            if let (Some(toolbar), Some(button)) = (toolbar, button) {
-                let _ = self.toolbar.set((toolbar, button));
+        /// React to keys, and to scrolling between the panes.
+        fn connect_input(&self) {
+            let obj = &*self.obj();
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let weak = obj.downgrade();
+            keys.connect_key_pressed(move |keys, key, code, _| {
+                if let Some(obj) = weak.upgrade() {
+                    let mask = obj.imp().keymask.get() | modifier_mask(keys, code);
+                    obj.set_keymask(mask);
+                    if key == gdk::Key::Escape {
+                        obj.findbar().close();
+                    }
+                }
+                glib::Propagation::Proceed
+            });
+            let weak = obj.downgrade();
+            keys.connect_key_released(move |keys, _, code, _| {
+                if let Some(obj) = weak.upgrade() {
+                    obj.set_keymask(obj.imp().keymask.get() & !modifier_mask(keys, code));
+                }
+            });
+            obj.add_controller(keys);
+
+            let widgets = obj.widgets();
+            let gutters = widgets.actiongutter.iter().map(|g| g.upcast_ref::<gtk::Widget>());
+            for widget in gutters.chain(widgets.linkmap.iter().map(|m| m.upcast_ref())) {
+                // Touchpads scroll by small steps, which are added until they make a whole one.
+                let flags = gtk::EventControllerScrollFlags::VERTICAL
+                    | gtk::EventControllerScrollFlags::DISCRETE;
+                let scroll = gtk::EventControllerScroll::new(flags);
+                let weak = obj.downgrade();
+                scroll.connect_scroll(move |_, _, dy| {
+                    let direction = if dy < 0.0 {
+                        gdk::ScrollDirection::Up
+                    } else {
+                        gdk::ScrollDirection::Down
+                    };
+                    if let Some(obj) = weak.upgrade().filter(|_| dy != 0.0) {
+                        guard(|| obj.next_diff(direction, true));
+                    }
+                    glib::Propagation::Stop
+                });
+                widget.add_controller(scroll);
             }
         }
 
@@ -669,7 +692,7 @@ mod imp {
             buffer.connect_cursor_position_notify(move |buffer| {
                 let Some(obj) = weak.upgrade() else { return };
                 let place = buffer.iter_at_offset(buffer.cursor_position());
-                let column = sourceview4::prelude::ViewExt::visual_column(obj.view(pane), &place);
+                let column = obj.view(pane).visual_column(&place);
                 obj.widgets().statusbar[pane].set_cursor_position(place.line(), column as i32);
             });
             buffer.bind_property("language", status, "source-language").bidirectional().build();
@@ -679,35 +702,97 @@ mod imp {
         fn set_up_pane(&self, pane: usize) {
             let obj = &*self.obj();
             let view = obj.view(pane);
-            for signal in ["focus-in-event", "focus-out-event"] {
-                let weak = obj.downgrade();
-                view.connect_local(signal, false, move |_| {
-                    if let Some(obj) = weak.upgrade() {
-                        guard(|| obj.update_change_actions());
-                    }
-                    Some(false.to_value())
-                });
-            }
-            let label = &obj.widgets().filelabel[pane];
+            let focus = gtk::EventControllerFocus::new();
+            let weak = obj.downgrade();
+            focus.connect_enter(move |_| {
+                if let Some(obj) = weak.upgrade() {
+                    guard(|| {
+                        obj.on_focus_in(pane);
+                        obj.update_change_actions();
+                    });
+                }
+            });
+            let weak = obj.downgrade();
+            focus.connect_leave(move |_| {
+                if let Some(obj) = weak.upgrade() {
+                    guard(|| {
+                        obj.on_focus_out();
+                        obj.update_change_actions();
+                    });
+                }
+            });
+            view.add_controller(focus);
+
+            // Before the menu of GtkTextView is shown
+            let click = gtk::GestureClick::builder()
+                .button(gdk::BUTTON_SECONDARY)
+                .propagation_phase(gtk::PropagationPhase::Capture)
+                .build();
+            let weak = obj.downgrade();
+            click.connect_pressed(move |click, _, x, y| {
+                if let Some(obj) = weak.upgrade() {
+                    click.set_state(gtk::EventSequenceState::Claimed);
+                    obj.view(pane).grab_focus();
+                    guard(|| obj.show_popup_menu(pane, (x, y)));
+                }
+            });
+            view.add_controller(click);
+            let weak = obj.downgrade();
+            view.connect_show_menu(move |view| {
+                let Some(obj) = weak.upgrade() else { return };
+                let buffer = view.buffer();
+                let place = view.iter_location(&buffer.iter_at_mark(&buffer.get_insert()));
+                let (x, y) = view.buffer_to_window_coords(
+                    gtk::TextWindowType::Widget,
+                    place.x(),
+                    place.y() + place.height(),
+                );
+                guard(|| obj.show_popup_menu(pane, (x.into(), y.into())));
+            });
+
+            let widgets = obj.widgets();
+            let label = &widgets.filelabel[pane];
             for widget in [view.upcast_ref::<gtk::Widget>(), label.upcast_ref()] {
                 let weak = obj.downgrade();
-                widget.connect_drag_data_received(move |_, _, _, _, data, _, _| {
+                crate::ui::gtkutil::accept_files(widget, move |files| {
                     if let Some(obj) = weak.upgrade() {
-                        guard(|| obj.on_files_dropped(pane, &data.uris()));
+                        obj.on_files_dropped(pane, files);
                     }
                 });
             }
+            let weak = obj.downgrade();
+            widgets.file_save_button[pane].connect_clicked(move |_| {
+                if let Some(obj) = weak.upgrade() {
+                    guard(|| obj.save_file(pane, false, false));
+                }
+            });
+            let weak = obj.downgrade();
+            widgets.file_open_button[pane].connect_file_selected(move |file| {
+                let Some(obj) = weak.upgrade() else { return };
+                let file = file.clone();
+                spawn(async move {
+                    if obj.check_unsaved_changes(&[0, 1, 2]).await {
+                        obj.set_file(pane, &file, None);
+                    }
+                });
+            });
+            let weak = obj.downgrade();
+            widgets.readonlytoggle[pane].connect_toggled(move |toggle| {
+                if let Some(obj) = weak.upgrade() {
+                    guard(|| obj.set_pane_editable(pane, !toggle.is_active()));
+                }
+            });
 
             let status = &obj.widgets().statusbar[pane];
             let weak = obj.downgrade();
             status.connect_encoding_changed(move |encoding| {
                 let Some(obj) = weak.upgrade() else { return };
-                let file = obj.buffer(pane).data().gfile();
-                if obj.check_unsaved_changes(&[pane]) {
-                    if let Some(file) = file {
+                let Some(file) = obj.buffer(pane).data().gfile() else { return };
+                spawn(async move {
+                    if obj.check_unsaved_changes(&[pane]).await {
                         obj.set_file(pane, &file, encoding);
                     }
-                }
+                });
             });
             let weak = obj.downgrade();
             status.connect_go_to_line(move |line| {
@@ -727,9 +812,7 @@ mod imp {
             });
             let is_rtl = view.direction() == gtk::TextDirection::Rtl;
             let side = if is_rtl { gtk::TextWindowType::Right } else { gtk::TextWindowType::Left };
-            if let Some(gutter) = sourceview4::prelude::ViewExt::gutter(view, side) {
-                sourceview4::prelude::GutterExt::insert(&gutter, &renderer, -30);
-            }
+            sourceview5::prelude::ViewExt::gutter(view, side).insert(&renderer, -30);
             view.set_line_renderer(&renderer);
         }
     }
@@ -737,8 +820,62 @@ mod imp {
 
 glib::wrapper! {
     pub struct FileDiff(ObjectSubclass<imp::FileDiff>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
-        @implements MeldDoc, gtk::Buildable, gtk::Orientable;
+        @extends gtk::Box, gtk::Widget,
+        @implements MeldDoc, gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::Orientable;
+}
+
+/// The bits of `keymask` for a key
+fn modifier_mask(keys: &gtk::EventControllerKey, code: u32) -> u8 {
+    // The key without modifiers
+    let display = keys.widget().map(|w| w.display());
+    let none = gdk::ModifierType::empty();
+    let key = display.and_then(|d| d.translate_key(code, none, keys.group() as i32));
+    match key.map(|k| k.0) {
+        Some(gdk::Key::Shift_L | gdk::Key::Shift_R) => MASK_SHIFT,
+        Some(key) if crate::platform::is_primary_key(key) => MASK_CTRL,
+        _ => 0,
+    }
+}
+
+/// The buttons in the header bar of the window
+fn create_toolbar() -> gtk::Widget {
+    let button = |icon: &str, action: &str, tooltip: &str| {
+        gtk::Button::builder()
+            .icon_name(icon)
+            .action_name(action)
+            .tooltip_text(tooltip)
+            .focus_on_click(false)
+            .build()
+    };
+    let push = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+    push.append(&button(
+        "go-previous-symbolic",
+        "view.file-push-left",
+        &tr("Push current change to the left"),
+    ));
+    push.append(&button(
+        "go-next-symbolic",
+        "view.file-push-right",
+        &tr("Push current change to the right"),
+    ));
+    let copy_menu = menu(&[
+        (tr("Copy change above the left chunk"), "view.file-copy-left-up"),
+        (tr("Copy change below the left chunk"), "view.file-copy-left-down"),
+        (tr("Copy change above the right chunk"), "view.file-copy-right-up"),
+        (tr("Copy change below the right chunk"), "view.file-copy-right-down"),
+    ]);
+    let copy = gtk::MenuButton::builder()
+        .icon_name("edit-copy-symbolic")
+        .tooltip_text(tr("Copy chunks"))
+        .menu_model(&copy_menu)
+        .focus_on_click(false)
+        .build();
+    let toolbar = gtk::Box::new(Orientation::Horizontal, 6);
+    toolbar.append(&push);
+    toolbar.append(&copy);
+    toolbar.append(&button("edit-delete-symbolic", "view.file-delete", &tr("Delete change")));
+    toolbar.upcast()
 }
 
 impl FileDiff {
@@ -801,7 +938,7 @@ impl FileDiff {
     }
 
     fn findbar(&self) -> &FindBar {
-        self.imp().findbar.get().expect("set by the constructor")
+        &self.widgets().findbar
     }
 
     fn set_action_enabled(&self, name: &str, enabled: bool) {
@@ -827,31 +964,6 @@ impl FileDiff {
     }
 
     // Keys and focus
-
-    fn on_key_event(&self, event: &gdk::Event) {
-        let Some(key) = event.downcast_ref::<gdk::EventKey>() else { return };
-        // The key without modifiers
-        let keymap = gdk::Display::default().and_then(|d| gdk::Keymap::for_display(&d));
-        let none = gdk::ModifierType::empty();
-        let translated = keymap.and_then(|k| {
-            k.translate_keyboard_state(key.hardware_keycode().into(), none, key.group().into())
-        });
-        use gdk::keys::constants as keys;
-        let mask = match translated.map(|t| gdk::keys::Key::from(t.0)) {
-            Some(keys::Shift_L | keys::Shift_R) => MASK_SHIFT,
-            Some(keys::Control_L | keys::Control_R) => MASK_CTRL,
-            _ => 0,
-        };
-        let old = self.imp().keymask.get();
-        if event.event_type() == gdk::EventType::KeyPress {
-            self.set_keymask(old | mask);
-            if key.keyval() == keys::Escape {
-                self.findbar().close();
-            }
-        } else {
-            self.set_keymask(old & !mask);
-        }
-    }
 
     fn set_keymask(&self, mask: u8) {
         self.imp().keymask.set(mask);
@@ -1069,35 +1181,31 @@ impl FileDiff {
 
     fn copy_clipboard(&self) {
         let Some(pane) = self.focused_pane() else { return };
-        self.buffer(pane).copy_clipboard(&self.view(pane).clipboard(&gdk::SELECTION_CLIPBOARD));
+        self.buffer(pane).copy_clipboard(&self.view(pane).clipboard());
     }
 
     fn cut_clipboard(&self) {
         let Some(pane) = self.focused_pane() else { return };
         let view = self.view(pane);
-        let clipboard = view.clipboard(&gdk::SELECTION_CLIPBOARD);
-        self.buffer(pane).cut_clipboard(&clipboard, view.is_editable());
+        self.buffer(pane).cut_clipboard(&view.clipboard(), view.is_editable());
         self.show_cursor(pane);
     }
 
     fn paste_clipboard(&self) {
         let Some(pane) = self.focused_pane() else { return };
-        let view = self.view(pane);
-        let clipboard = view.clipboard(&gdk::SELECTION_CLIPBOARD);
-        self.buffer(pane).paste_clipboard(&clipboard, None, view.is_editable());
-        self.show_cursor(pane);
+        // This one pastes only the text, without its colours.
+        self.view(pane).emit_by_name::<()>("paste-clipboard", &[]);
     }
 
     fn show_cursor(&self, pane: usize) {
-        if let Some(cursor) = self.buffer(pane).get_insert() {
-            self.view(pane).scroll_to_mark(&cursor, 0.1, false, 0.0, 0.0);
-        }
+        let cursor = self.buffer(pane).get_insert();
+        self.view(pane).scroll_to_mark(&cursor, 0.1, false, 0.0, 0.0);
     }
 
     fn copy_full_path(&self) {
         let file = self.focused_pane().and_then(|p| self.buffer(p).data().gfile());
         if let Some(file) = file {
-            crate::ui::pathlabel::copy_path(&file);
+            crate::ui::pathlabel::copy_path(self, &file);
         }
     }
 
@@ -1121,7 +1229,7 @@ impl FileDiff {
         let selected = self.focused_pane().and_then(|pane| {
             let buffer = self.buffer(pane);
             let (start, end) = buffer.selection_bounds()?;
-            buffer.text(&start, &end, false)
+            Some(buffer.text(&start, &end, false))
         });
         let view = self.imp().focus_pane.get().map(|p| self.view(p).upcast_ref());
         self.findbar().start_find(view, replace, selected.as_deref());
@@ -1133,45 +1241,38 @@ impl FileDiff {
     }
 
     fn format_as_patch(&self) {
-        PatchDialog::new(self).run();
+        PatchDialog::new(self).show();
     }
 
     // Context menu
 
-    /// Show the menu at the pointer, or at the cursor if there is no event.
-    fn show_popup_menu(&self, pane: usize, event: Option<&gdk::Event>) {
-        let view = self.view(pane);
-        if event.is_some() {
-            view.grab_focus();
+    /// Show the menu at a place in the view.
+    fn show_popup_menu(&self, pane: usize, place: (f64, f64)) {
+        let model = gio::Menu::new();
+        for section in [
+            menu(&[(tr("_Undo"), "view.undo"), (tr("_Redo"), "view.redo")]),
+            menu(&[
+                (tr("Cu_t"), "view.cut"),
+                (tr("_Copy"), "view.copy"),
+                (tr("_Paste"), "view.paste"),
+            ]),
+            menu(&[
+                (tr("Open Containing Folder"), "view.open-folder"),
+                (tr("Copy Full Path"), "view.copy-full-path"),
+            ]),
+            self.syncpoint_menu(pane),
+        ] {
+            model.append_section(None, &section);
         }
-        self.update_syncpoint_menu(pane);
-        let menu = self.imp().popup_menu.borrow().as_ref().map(|m| m.1.clone());
-        let Some(menu) = menu else { return };
-        if event.is_some() {
-            menu.popup_at_pointer(event);
-            return;
-        }
-        let buffer = self.buffer(pane);
-        let (Some(cursor), Some(window)) = (buffer.get_insert(), WidgetExt::window(view)) else {
-            return;
-        };
-        let place = view.iter_location(&buffer.iter_at_mark(&cursor));
-        let (x, y) =
-            view.buffer_to_window_coords(gtk::TextWindowType::Widget, place.x(), place.y());
-        let place = gdk::Rectangle::new(x, y, 0, 0);
-        let gravity = (gdk::Gravity::SouthEast, gdk::Gravity::NorthWest);
-        menu.popup_at_rect(&window, &place, gravity.0, gravity.1, None);
+        popup_menu(self.view(pane), &model, place);
     }
 
-    /// Adapt the menu to what can be done with synchronization points at the cursor.
-    fn update_syncpoint_menu(&self, pane: usize) {
-        let Some(cursor) = self.buffer(pane).get_insert() else { return };
-        if pane >= self.num_panes() {
-            return;
-        }
+    /// What can be done with synchronization points at the cursor.
+    fn syncpoint_menu(&self, pane: usize) -> gio::Menu {
+        let cursor = self.buffer(pane).get_insert();
         let action = self.syncpoints().borrow().action(pane, &cursor);
         self.set_action_enabled("add-sync-point", action != SyncpointAction::Disabled);
-        let (label, name) = match action {
+        let first = match action {
             SyncpointAction::Add | SyncpointAction::Disabled => {
                 (tr("Add Synchronization Point"), "view.add-sync-point")
             }
@@ -1181,18 +1282,6 @@ impl FileDiff {
             SyncpointAction::Move => (tr("Move Synchronization Point"), "view.add-sync-point"),
             SyncpointAction::Match => (tr("Match Synchronization Point"), "view.add-sync-point"),
         };
-        let menu = gio::Menu::new();
-        menu.append(Some(&label), Some(name));
-        menu.append(Some(&tr("Clear Synchronization Points")), Some("view.clear-sync-point"));
-        let section = gio::MenuItem::new_section(None, &menu);
-        section.set_attribute_value("id", Some(&"syncpoint-section".to_variant()));
-
-        let old = self.imp().popup_menu.take();
-        let Some((model, old_menu)) = old else { return };
-        old_menu.detach();
-        replace_menu_section(&model, &section);
-        let new_menu = gtk::Menu::from_model(&model);
-        attach_menu(&new_menu, self);
-        self.imp().popup_menu.replace(Some((model, new_menu)));
+        menu(&[first, (tr("Clear Synchronization Points"), "view.clear-sync-point")])
     }
 }

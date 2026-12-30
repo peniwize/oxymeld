@@ -21,15 +21,14 @@
 
 use crate::filediff::FileDiff;
 use crate::melddoc::{MeldDoc, MeldDocExt};
-use crate::preferences::PreferencesDialog;
-use crate::template::guard;
-use crate::ui::gtkutil::{keep_clipboard, show_uri};
+use crate::misc::{guard, spawn};
+use crate::preferences;
+use crate::ui::gtkutil::show_uri;
 use crate::window::{is_directory, MeldWindow};
-use crate::{accelerators, conf};
-use gtk::gio::prelude::FileExt as _;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib};
+use crate::{accelerators, conf, style};
+use adw::prelude::*;
+use adw::subclass::prelude::*;
+use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::optparse::{Parsed, Parser};
 use oxymeld_core::platform::{bytes, from_bytes};
@@ -55,7 +54,7 @@ mod imp {
     impl ObjectSubclass for MeldApp {
         const NAME: &'static str = "MeldApp";
         type Type = super::MeldApp;
-        type ParentType = gtk::Application;
+        type ParentType = adw::Application;
     }
 
     impl ObjectImpl for MeldApp {}
@@ -67,17 +66,18 @@ mod imp {
             accelerators::register_accels(&*obj);
             let add = |name: &str, f: fn(&super::MeldApp)| {
                 let action = gio::SimpleAction::new(name, None);
-                action.connect_activate(glib::clone!(@weak obj => move |_, _| {
-                    guard(|| f(&obj));
-                }));
+                let weak = obj.downgrade();
+                action.connect_activate(move |_, _| {
+                    if let Some(app) = weak.upgrade() {
+                        guard(|| f(&app));
+                    }
+                });
                 obj.add_action(&action);
             };
             add("preferences", super::MeldApp::show_preferences);
             add("help", super::MeldApp::show_help);
             add("about", super::MeldApp::show_about);
             add("quit", super::MeldApp::quit_if_possible);
-            // Keep clipboard contents after application exit
-            keep_clipboard(&gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD));
             obj.new_window();
         }
 
@@ -90,7 +90,7 @@ mod imp {
         fn command_line(&self, command_line: &gio::ApplicationCommandLine) -> glib::ExitCode {
             let outcome = guard(|| self.obj().handle_command_line(command_line));
             match outcome.unwrap_or(Outcome::Exit(1)) {
-                Outcome::Exit(status) => return glib::ExitCode::from(status),
+                Outcome::Exit(status) => return glib::ExitCode::from(status as u8),
                 Outcome::Wait(tab) => {
                     // The guard keeps the application running, the command line the process that
                     // has started this comparison, if that is another one.
@@ -98,7 +98,8 @@ mod imp {
                     tab.connect_local("close", false, move |args| {
                         if let Some((hold, command_line)) = waiting.take() {
                             drop(hold);
-                            command_line.set_exit_status(args[1].get().unwrap_or(0));
+                            let status = args[1].get::<i32>().unwrap_or(0);
+                            command_line.set_exit_code(glib::ExitCode::from(status as u8));
                         }
                         None
                     });
@@ -123,11 +124,13 @@ mod imp {
             }
         }
     }
+
+    impl AdwApplicationImpl for MeldApp {}
 }
 
 glib::wrapper! {
     pub struct MeldApp(ObjectSubclass<imp::MeldApp>)
-        @extends gtk::Application, gio::Application,
+        @extends adw::Application, gtk::Application, gio::Application,
         @implements gio::ActionGroup, gio::ActionMap;
 }
 
@@ -143,10 +146,7 @@ impl Default for MeldApp {
         app.set_resource_base_path(Some(conf::RESOURCE_BASE));
         let provider = gtk::CssProvider::new();
         provider.load_from_resource(&format!("{}/meld.css", conf::RESOURCE_BASE));
-        if let Some(screen) = gdk::Screen::default() {
-            let priority = gtk::STYLE_PROVIDER_PRIORITY_APPLICATION;
-            gtk::StyleContext::add_provider_for_screen(&screen, &provider, priority);
-        }
+        style::add_provider(&provider);
         app
     }
 }
@@ -237,46 +237,61 @@ impl MeldApp {
     }
 
     fn show_preferences(&self) {
-        PreferencesDialog::new(self.active_window().as_ref()).present();
+        preferences::show(self.active_window().as_ref());
     }
 
     fn show_help(&self) {
         let uri =
             // The help program is outside of the sandbox of Flatpak and does not find ours.
             if conf::is_uninstalled() || conf::is_flatpak() { "https://meld.app/help/" } else { "help:oxymeld" };
-        if let Err(error) = show_uri(uri) {
-            glib::g_critical!("oxymeld", "Cannot show help: {error}");
-        }
+        show_uri(uri);
     }
 
     fn show_about(&self) {
-        let builder = gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/about-dialog.ui");
-        let Some(dialog) = builder.object::<gtk::AboutDialog>("about-dialog") else { return };
-        dialog.set_version(Some(conf::VERSION));
-        dialog.set_program_name(conf::APPLICATION_NAME);
+        let dialog = adw::AboutDialog::builder()
+            .application_name(conf::APPLICATION_NAME)
+            .application_icon(conf::APPLICATION_ID)
+            .version(conf::VERSION)
+            .developer_name("The Oxymeld authors")
+            .comments(
+                "Visual diff and merge tool\n\n\
+                Inspired by Meld 3.24.1 and rewritten in Rust.\n\
+                An independent project, not affiliated with Meld.",
+            )
+            .copyright(
+                "Copyright © 2026 The Oxymeld authors\n\
+                Portions copyright © 2002–2024 The Meld authors",
+            )
+            .website("https://github.com/peniwize/oxymeld")
+            .license_type(gtk::License::Gpl20)
+            .build();
+        // The catalogues have the names of the translators as the translation of this.
+        let translators = tr("translator-credits");
+        if translators != "translator-credits" {
+            dialog.set_translator_credits(&translators);
+        }
         let meld = format!("Meld {} https://meld.app/", conf::MELD_VERSION);
         let source = "Meld source code https://gitlab.gnome.org/GNOME/meld";
-        dialog.add_credit_section("Inspired by", &[&meld, source]);
+        dialog.add_credit_section(Some("Inspired by"), &[&meld, source]);
         dialog.add_credit_section(
-            "Contains work from Meld by",
+            Some("Contains work from Meld by"),
             &["Stephen Kennedy", "Kai Willadsen", "Vincent Legoll", "The other Meld authors"],
         );
-        dialog.set_logo_icon_name(Some(conf::APPLICATION_ID));
-        dialog.set_transient_for(self.active_window().as_ref());
-        dialog.run();
-        // Nothing uses the dialog after this.
-        unsafe { dialog.destroy() };
+        dialog.present(self.active_window().as_ref());
     }
 
     fn quit_if_possible(&self) {
-        for window in self.windows() {
-            if let Ok(window) = window.downcast::<MeldWindow>() {
-                if !window.request_close() {
-                    return;
+        let app = self.clone();
+        spawn(async move {
+            for window in app.windows() {
+                if let Ok(window) = window.downcast::<MeldWindow>() {
+                    if !window.close_all().await {
+                        return;
+                    }
                 }
             }
-        }
-        self.quit();
+            app.quit();
+        });
     }
 
     fn handle_command_line(&self, command_line: &gio::ApplicationCommandLine) -> Outcome {

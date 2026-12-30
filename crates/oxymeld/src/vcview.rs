@@ -163,7 +163,6 @@ mod imp {
         type Interfaces = (MeldDoc,);
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             class.set_css_name("meld-vc-view");
             EmblemCellRenderer::ensure_type();
             MeldFileButton::ensure_type();
@@ -205,7 +204,6 @@ mod imp {
     }
 
     impl WidgetImpl for VcView {}
-    impl ContainerImpl for VcView {}
     impl BoxImpl for VcView {}
 
     impl DocImpl for VcView {
@@ -411,7 +409,7 @@ fn folder_below(pane: &Pane, location: &OsStr) -> Option<String> {
 
 glib::wrapper! {
     pub struct VcView(ObjectSubclass<imp::VcView>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @extends gtk::Box, gtk::Widget,
         @implements MeldDoc, gtk::Buildable, gtk::Orientable;
 }
 

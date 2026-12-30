@@ -18,10 +18,11 @@
 
 //! File dialogs, trash and short names of files; a port of `meld/iohelpers.py`.
 
-use crate::misc::{get_modal_parent, modal_dialog, Buttons};
+use crate::misc::{ask, question, CANCEL};
+use adw::ResponseAppearance;
 use gtk::gio::prelude::FileExt as _;
 use gtk::prelude::*;
-use gtk::{gio, glib, MessageType, ResponseType};
+use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::platform::is_in_memory;
 use std::ffi::OsStr;
@@ -31,7 +32,10 @@ const NONE: Option<&gio::Cancellable> = None;
 
 /// Move a file or folder to the trash, without asking.  If that is not possible, ask the user
 /// whether to delete it permanently.  Returns whether it is gone.
-pub fn trash_or_confirm(file: &gio::File) -> Result<bool, String> {
+pub async fn trash_or_confirm(
+    file: &gio::File,
+    parent: Option<&impl IsA<gtk::Widget>>,
+) -> Result<bool, String> {
     if let Err(error) = file.trash(NONE) {
         // Not supported: the file is on a mount point (probably of a network), not another
         // problem.  Failed: this is what NFS mounts give.
@@ -47,65 +51,63 @@ pub fn trash_or_confirm(file: &gio::File) -> Result<bool, String> {
         gio::FileType::Regular => {}
         _ => return Err(tr("Not a file or directory")),
     }
-    // The original escapes the name for markup, but this text is not markup.
-    let response = modal_dialog(
-        &tr("“{}” can’t be put in the trash. Do you want to delete it immediately?").replacen(
-            "{}",
-            &file.parse_name(),
-            1,
-        ),
+    let heading = tr("“{}” can’t be put in the trash. Do you want to delete it immediately?");
+    let (cancel, delete) = (tr("_Cancel"), tr("_Delete Permanently"));
+    let dialog = question(
+        &heading.replacen("{}", &file.parse_name(), 1),
         &tr("This remote location does not support sending items to the trash."),
-        Buttons::Custom(&[
-            (&tr("_Cancel"), ResponseType::Cancel, None),
-            (&tr("_Delete Permanently"), ResponseType::Ok, Some("destructive-action")),
-        ]),
-        None,
-        MessageType::Warning,
+        &[
+            (CANCEL, &cancel, ResponseAppearance::Default),
+            ("delete", &delete, ResponseAppearance::Destructive),
+        ],
     );
-    if response != ResponseType::Ok {
+    if ask(dialog, parent).await != "delete" {
         return Ok(false);
     }
     file.delete(NONE).map(|()| true).map_err(|e| e.message().to_string())
 }
 
-/// Ask for the name of a file to save to, and before replacing an existing file.
-pub fn prompt_save_filename(
+/// Ask for the name of a file to save to.  The dialog asks before replacing an existing file.
+pub async fn prompt_save_filename(
     title: &str,
-    parent: Option<&gtk::Widget>,
+    parent: &impl IsA<gtk::Widget>,
 ) -> Result<Option<gio::File>, glib::Error> {
-    let dialog = gtk::FileChooserNative::new(
-        Some(title),
-        get_modal_parent(parent).as_ref(),
-        gtk::FileChooserAction::Save,
-        None,
-        None,
-    );
-    let response = dialog.run();
-    let file = dialog.file();
-    dialog.destroy();
-    let Some(file) = file.filter(|_| response == ResponseType::Accept) else { return Ok(None) };
+    let dialog = gtk::FileDialog::builder().title(title).build();
+    let window = parent.root().and_downcast::<gtk::Window>();
+    chosen(dialog.save_future(window.as_ref()).await)
+}
 
-    let attributes = "standard::name,standard::display-name";
-    let info = match file.query_info(attributes, gio::FileQueryInfoFlags::NONE, NONE) {
-        Ok(info) => info,
-        Err(error) if error.matches(gio::IOErrorEnum::NotFound) => return Ok(Some(file)),
-        Err(error) => return Err(error),
+/// Ask for a file or folder to open.  An error is reported, and None is returned.
+pub async fn choose(
+    title: &str,
+    is_folder: bool,
+    initial: Option<&gio::File>,
+    parent: &impl IsA<gtk::Widget>,
+) -> Option<gio::File> {
+    let dialog = gtk::FileDialog::builder().title(title).build();
+    match initial {
+        Some(folder) if is_folder => dialog.set_initial_folder(Some(folder)),
+        file => dialog.set_initial_file(file),
+    }
+    let window = parent.root().and_downcast::<gtk::Window>();
+    let result = if is_folder {
+        dialog.select_folder_future(window.as_ref()).await
+    } else {
+        dialog.open_future(window.as_ref()).await
     };
-    let folder = file.parent().map(|p| p.parse_name()).unwrap_or_default();
-    let secondary = tr("A file with this name already exists in “%s”.\n\
-        If you replace the existing file, its contents will be lost.");
-    let response = modal_dialog(
-        &tr("Replace file “%s”?").replacen("%s", &info.display_name(), 1),
-        // Escaped, unlike in the original, where names with "&" or "<" made this text vanish.
-        &secondary.replacen("%s", &glib::markup_escape_text(&folder), 1),
-        Buttons::Custom(&[
-            (&tr("_Cancel"), ResponseType::Cancel, None),
-            (&tr("_Replace"), ResponseType::Ok, None),
-        ]),
-        None,
-        MessageType::Warning,
-    );
-    Ok((response == ResponseType::Ok).then_some(file))
+    chosen(result).unwrap_or_else(|error| {
+        glib::g_critical!("oxymeld", "Cannot choose a file: {error}");
+        None
+    })
+}
+
+/// The result of a file dialog; None if the user has cancelled it.
+pub fn chosen<T>(result: Result<T, glib::Error>) -> Result<Option<T>, glib::Error> {
+    match result {
+        Err(e) if e.matches(gtk::DialogError::Dismissed) => Ok(None),
+        Err(e) if e.matches(gtk::DialogError::Cancelled) => Ok(None),
+        result => result.map(Some),
+    }
 }
 
 /// The deepest folder that contains all files.

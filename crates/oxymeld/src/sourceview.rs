@@ -19,39 +19,39 @@
 
 //! Text views that show changes; a port of `meld/sourceview.py`.
 
-use crate::buffer::MeldBuffer;
+use crate::buffer::{BufferPlaces, MeldBuffer};
+use crate::misc::{guard, spawn};
 use crate::settings::{bind_settings_view, meld_settings, settings, MeldSettings};
-use crate::style::{colour_lookup_with_fallback, common_theme, ColourMap};
-use crate::template::guard;
-use crate::ui::gtkutil::{is_text_measured, override_font, set_source};
+use crate::style::{colour_lookup_with_fallback, common_theme, ColourMap, EDITOR_CLASS};
+use crate::ui::gtkutil::{fill_rect, is_text_measured};
 use glib::translate::*;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{cairo, ffi, gdk, gio, glib, pango};
+use gtk::{gdk, gio, glib};
 use oxymeld_core::matchers::myers::DiffChunk;
-use sourceview4::prelude::{BufferExt as _, GutterRendererExt as _, LanguageManagerExt as _};
-use sourceview4::prelude::{MapExt as _, ViewExt as _};
+use sourceview5::prelude::*;
+use sourceview5::subclass::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// The encodings to try, if the user has set any.
-pub fn custom_encoding_candidates() -> Vec<sourceview4::Encoding> {
+pub fn custom_encoding_candidates() -> Vec<sourceview5::Encoding> {
     let mut candidates = Vec::new();
     for charset in settings().strv("detect-encodings") {
-        match sourceview4::Encoding::from_charset(&charset) {
+        match sourceview5::Encoding::from_charset(&charset) {
             Some(encoding) => candidates.push(encoding),
             None => glib::g_warning!("oxymeld", "Invalid charset \"{charset}\" skipped"),
         }
     }
     if !candidates.is_empty() {
-        candidates.extend(sourceview4::Encoding::default_candidates());
+        candidates.extend(sourceview5::Encoding::default_candidates());
     }
     candidates
 }
 
-thread_local!(static LANGUAGES: sourceview4::LanguageManager = sourceview4::LanguageManager::new());
+thread_local!(static LANGUAGES: sourceview5::LanguageManager = sourceview5::LanguageManager::new());
 
-pub fn language_from_file(file: &gio::File) -> Option<sourceview4::Language> {
+pub fn language_from_file(file: &gio::File) -> Option<sourceview5::Language> {
     let info = file
         .query_info("standard::content-type", gio::FileQueryInfoFlags::NONE, gio::Cancellable::NONE)
         .ok()?;
@@ -59,7 +59,7 @@ pub fn language_from_file(file: &gio::File) -> Option<sourceview4::Language> {
     LANGUAGES.with(|l| l.guess_language(Some(name), info.content_type().as_deref()))
 }
 
-pub fn language_from_mime_type(mime_type: &str) -> Option<sourceview4::Language> {
+pub fn language_from_mime_type(mime_type: &str) -> Option<sourceview5::Language> {
     let content_type = gio::content_type_from_mime_type(mime_type);
     LANGUAGES.with(|l| l.guess_language(None::<&str>, content_type.as_deref()))
 }
@@ -67,8 +67,8 @@ pub fn language_from_mime_type(mime_type: &str) -> Option<sourceview4::Language>
 /// Positions of lines; the counterpart of `SourceViewHelperMixin`.
 pub trait LinePositions: IsA<gtk::TextView> {
     fn y_for_line_num(&self, line: i32) -> i32 {
-        let Some(buffer) = self.buffer() else { return 0 };
-        let (y, height) = self.line_yrange(&buffer.iter_at_line(line));
+        let buffer = self.buffer();
+        let (y, height) = self.line_yrange(&buffer.start_of_line(line));
         if line >= buffer.line_count() {
             y + height
         } else {
@@ -104,6 +104,26 @@ pub struct Animation {
     kind: AnimationType,
 }
 
+/// Draw the part of a change that is visible, below the text: the area with a line above and below.
+///
+/// The place is given in the coordinates of the text, the colours for the area and the lines.
+pub fn draw_change(
+    snapshot: &gtk::Snapshot,
+    (x, width): (f32, f32),
+    (y0, y1): (i32, i32),
+    fills: &[Option<&gdk::RGBA>],
+    line: Option<&gdk::RGBA>,
+) {
+    let (y0, height) = (y0 as f32, (y1 - y0).max(1) as f32);
+    for colour in fills {
+        fill_rect(snapshot, *colour, [x, y0 + 1.0, width, height - 2.0]);
+    }
+    fill_rect(snapshot, line, [x, y0, width, 1.0]);
+    if height > 1.0 {
+        fill_rect(snapshot, line, [x, y0 + height - 1.0, width, 1.0]);
+    }
+}
+
 /// Whether it is too early to draw a long text; it is then drawn a moment later.
 ///
 /// Lines have no height until GtkTextView has measured them.  Where it has not done that yet, very
@@ -111,7 +131,7 @@ pub struct Animation {
 fn draw_later(view: &impl IsA<gtk::TextView>) -> bool {
     const MAX_LINES: i32 = 5000;
     let view: &gtk::TextView = view.upcast_ref();
-    if view.buffer().is_none_or(|b| b.line_count() <= MAX_LINES) {
+    if view.buffer().line_count() <= MAX_LINES {
         return false;
     }
     // GTK also draws a part that is not visible.
@@ -134,6 +154,8 @@ fn draw_later(view: &impl IsA<gtk::TextView>) -> bool {
 
 mod imp {
     use super::*;
+    use glib::subclass::Signal;
+    use std::sync::OnceLock;
 
     #[derive(Default, glib::Properties)]
     #[properties(wrapper_type = super::MeldSourceView)]
@@ -151,7 +173,7 @@ mod imp {
         #[property(get, set, construct, minimum = 0, maximum = 100, default = 5)]
         overscroll_num_lines: Cell<i32>,
 
-        pub line_renderer: RefCell<Option<sourceview4::GutterRenderer>>,
+        pub line_renderer: RefCell<Option<sourceview5::GutterRenderer>>,
         pub chunk_iter: RefCell<Option<ChunkIter>>,
         pub current_chunk_check: RefCell<Option<ChunkCheck>>,
         pub syncpoints: RefCell<Vec<Option<gtk::TextMark>>>,
@@ -160,8 +182,7 @@ mod imp {
         highlight_color: Cell<Option<gdk::RGBA>>,
         syncpoint_color: Cell<Option<gdk::RGBA>>,
         pub animations: RefCell<Vec<Animation>>,
-        animation_source: RefCell<Option<glib::SourceId>>,
-        line_height: Cell<Option<i32>>,
+        is_animating: Cell<bool>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
         /// The upper visible line and how far its beginning is above the edge, while GTK measures
         /// the text
@@ -173,107 +194,34 @@ mod imp {
     impl ObjectSubclass for MeldSourceView {
         const NAME: &'static str = "MeldSourceView";
         type Type = super::MeldSourceView;
-        type ParentType = sourceview4::View;
+        type ParentType = sourceview5::View;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-            let class = class as *mut _ as *mut ffi::GtkTextViewClass;
-            unsafe {
-                (*class).draw_layer = Some(draw_layer);
-                (*class).paste_clipboard = Some(paste_clipboard);
-            }
-            remove_key_bindings();
+            // The menu key, instead of the menu of GTK
+            class.install_action("menu.popup", None, |view, _, _| {
+                view.emit_by_name::<()>("show-menu", &[]);
+            });
         }
-    }
-
-    /// Remove key bindings of GTK that Meld uses for something else.
-    fn remove_key_bindings() {
-        use gdk::keys::constants as key;
-        const CONTROL: gdk::ModifierType = gdk::ModifierType::CONTROL_MASK;
-        const SHIFT: gdk::ModifierType = gdk::ModifierType::SHIFT_MASK;
-        const ALT: gdk::ModifierType = gdk::ModifierType::MOD1_MASK;
-        let entries = [
-            // The undo mechanism
-            (key::z, CONTROL),
-            (key::z, CONTROL | SHIFT),
-            // Line movement with Alt+Up/Down
-            (key::Up, ALT),
-            (key::KP_Up, ALT),
-            (key::KP_Up, ALT | SHIFT),
-            (key::Down, ALT),
-            (key::KP_Down, ALT),
-            (key::KP_Down, ALT | SHIFT),
-            // ...and Alt+Left/Right
-            (key::Left, ALT),
-            (key::KP_Left, ALT),
-            (key::Right, ALT),
-            (key::KP_Right, ALT),
-            // ...and Ctrl+Page Up/Down
-            (key::Page_Up, CONTROL),
-            (key::KP_Page_Up, CONTROL),
-            (key::Page_Down, CONTROL),
-            (key::KP_Page_Down, CONTROL),
-        ];
-        // Most bindings are of GtkSourceView, but Page Up/Down are of GtkTextView.
-        for name in ["GtkSourceView", "GtkTextView"] {
-            unsafe {
-                let set = ffi::gtk_binding_set_find(name.to_glib_none().0);
-                if !set.is_null() {
-                    for (key, modifiers) in &entries {
-                        ffi::gtk_binding_entry_remove(set, **key, modifiers.into_glib());
-                    }
-                }
-            }
-        }
-    }
-
-    unsafe extern "C" fn draw_layer(
-        view: *mut ffi::GtkTextView,
-        layer: ffi::GtkTextViewLayer,
-        context: *mut cairo::ffi::cairo_t,
-    ) {
-        let imp = (*(view as *mut <MeldSourceView as ObjectSubclass>::Instance)).imp();
-        if layer == ffi::GTK_TEXT_VIEW_LAYER_BELOW_TEXT {
-            guard(|| imp.draw_below_text(&from_glib_none(context)));
-        }
-        let parent = MeldSourceView::type_data().as_ref().parent_class();
-        if let Some(f) = (*(parent as *mut ffi::GtkTextViewClass)).draw_layer {
-            f(view, layer, context);
-        }
-    }
-
-    /// Paste as plain text, i.e. without the tags of the buffer it was copied from.
-    unsafe extern "C" fn paste_clipboard(view: *mut ffi::GtkTextView) {
-        let view: Borrowed<gtk::TextView> = from_glib_borrow(view);
-        let weak = view.downgrade();
-        view.clipboard(&gdk::SELECTION_CLIPBOARD).request_text(move |clipboard, text| {
-            let (Some(view), Some(text)) = (weak.upgrade(), text.filter(|t| !t.is_empty())) else {
-                return;
-            };
-            clipboard.set_text(text);
-            if let Some(buffer) = view.buffer() {
-                buffer.paste_clipboard(clipboard, None, view.is_editable());
-            }
-        });
     }
 
     #[glib::derived_properties]
     impl ObjectImpl for MeldSourceView {
+        fn signals() -> &'static [Signal] {
+            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
+            SIGNALS.get_or_init(|| vec![Signal::builder("show-menu").run_last().build()])
+        }
+
         fn constructed(&self) {
             self.parent_constructed();
             let obj = self.obj();
-            obj.drag_dest_add_uri_targets();
+            obj.add_css_class(EDITOR_CLASS);
             let buffer = MeldBuffer::default();
-            if let Some(table) = buffer.tag_table() {
-                let inline = sourceview4::Tag::new(Some("inline"));
-                inline.set_property("draw-spaces", true);
-                table.add(&inline);
-                table.add(&gtk::TextTag::new(Some("dimmed")));
-            }
+            let inline = sourceview5::Tag::new(Some("inline"));
+            inline.set_draw_spaces(true);
+            buffer.tag_table().add(&inline);
+            buffer.tag_table().add(&gtk::TextTag::new(Some("dimmed")));
             obj.set_buffer(Some(&buffer));
-            obj.connect_overscroll_num_lines_notify(|view| {
-                view.set_bottom_margin(view.overscroll_num_lines() * view.line_height());
-            });
+            obj.connect_overscroll_num_lines_notify(|view| view.imp().update_overscroll());
             obj.connect_vadjustment_notify(|view| view.imp().watch_scrolling());
         }
 
@@ -285,11 +233,15 @@ mod imp {
     }
 
     impl WidgetImpl for MeldSourceView {
-        fn draw(&self, context: &cairo::Context) -> glib::Propagation {
-            if super::draw_later(&*self.obj()) {
-                return glib::Propagation::Proceed;
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if !super::draw_later(&*self.obj()) {
+                self.parent_snapshot(snapshot);
             }
-            self.parent_draw(context)
+        }
+
+        fn map(&self) {
+            self.parent_map();
+            self.update_overscroll();
         }
 
         fn realize(&self) {
@@ -314,17 +266,36 @@ mod imp {
             }
             self.parent_realize();
         }
+    }
 
-        fn unrealize(&self) {
-            if let Some(source) = self.animation_source.take() {
-                source.remove();
+    impl TextViewImpl for MeldSourceView {
+        fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
+            if layer == gtk::TextViewLayer::BelowText {
+                guard(|| self.draw_below_text(&snapshot));
             }
-            self.parent_unrealize();
+            self.parent_snapshot_layer(layer, snapshot);
+        }
+
+        /// Paste as plain text, i.e. without the tags of the buffer it was copied from.
+        fn paste_clipboard(&self) {
+            let view = self.obj().clone();
+            spawn(async move {
+                let Ok(Some(text)) = view.clipboard().read_text_future().await else { return };
+                let buffer = view.buffer();
+                buffer.begin_user_action();
+                buffer.delete_selection(true, view.is_editable());
+                buffer.insert_interactive_at_cursor(&text, view.is_editable());
+                buffer.end_user_action();
+                view.scroll_mark_onscreen(&buffer.get_insert());
+            });
         }
     }
 
-    impl ContainerImpl for MeldSourceView {}
-    crate::subclassable!(MeldSourceView: sourceview4::View, gtk::TextView);
+    impl ViewImpl for MeldSourceView {
+        // Meld uses the keys for something else, also when that is not possible at the moment.
+        fn move_lines(&self, _down: bool) {}
+        fn move_words(&self, _steps: i32) {}
+    }
 
     impl MeldSourceView {
         fn set_show_line_numbers(&self, show: bool) {
@@ -360,18 +331,21 @@ mod imp {
                 })
                 .transform_from(|_, mode: gtk::WrapMode| Some(mode != gtk::WrapMode::None))
                 .build();
-            if let Some(drawer) = obj.space_drawer() {
-                obj.bind_property("draw-spaces-bool", &drawer, "enable-matrix")
-                    .sync_create()
-                    .build();
-            }
+            obj.bind_property("draw-spaces-bool", &obj.space_drawer(), "enable-matrix")
+                .sync_create()
+                .build();
         }
 
         fn update_setting(&self, settings: &MeldSettings, key: &str) {
             let obj = self.obj();
             if key == "font" {
-                override_font(&*obj, &settings.font());
-                self.line_height.set(None);
+                // GTK applies the style sheet later.
+                let weak = obj.downgrade();
+                glib::idle_add_local_once(move || {
+                    if let Some(view) = weak.upgrade() {
+                        view.imp().update_overscroll();
+                    }
+                });
             } else if key == "style-scheme" {
                 let lookup = colour_lookup_with_fallback;
                 let highlight = lookup("meld:current-line-highlight", "background");
@@ -382,13 +356,11 @@ mod imp {
                 self.line_colors.replace(Rc::new(line));
                 let buffer = obj.meld_buffer();
                 buffer.set_style_scheme(settings.style_scheme().as_ref());
-                if let Some(table) = buffer.tag_table() {
-                    if let Some(tag) = table.lookup("inline") {
-                        tag.set_background_rgba(Some(&lookup("meld:inline", "background")));
-                    }
-                    if let Some(tag) = table.lookup("dimmed") {
-                        tag.set_foreground_rgba(Some(&lookup("meld:dimmed", "foreground")));
-                    }
+                if let Some(tag) = buffer.tag_table().lookup("inline") {
+                    tag.set_background_rgba(Some(&lookup("meld:inline", "background")));
+                }
+                if let Some(tag) = buffer.tag_table().lookup("dimmed") {
+                    tag.set_foreground_rgba(Some(&lookup("meld:dimmed", "foreground")));
                 }
             }
         }
@@ -433,11 +405,11 @@ mod imp {
                 let mark = match old.map(|(mark, _)| mark).filter(is_usable) {
                     Some(mark) => {
                         buffer.move_mark(&mark, &line);
-                        Some(mark)
+                        mark
                     }
                     None => buffer.create_mark(None, &line, true),
                 };
-                self.upper_edge.replace(mark.map(|mark| (mark, offset)));
+                self.upper_edge.replace(Some((mark, offset)));
             } else if let Some((mark, _)) = old.filter(|(mark, _)| !mark.is_deleted()) {
                 if let Some(buffer) = mark.buffer() {
                     buffer.delete_mark(&mark);
@@ -459,27 +431,22 @@ mod imp {
             }
         }
 
-        pub fn line_height(&self) -> i32 {
-            self.line_height.get().unwrap_or_else(|| {
-                let layout = pango::Layout::new(&self.obj().pango_context());
-                layout.set_text("X");
-                let height = layout.pixel_size().1;
-                self.line_height.set(Some(height));
-                height
-            })
+        fn update_overscroll(&self) {
+            let obj = self.obj();
+            let margin = obj.overscroll_num_lines() * obj.line_height();
+            if obj.bottom_margin() != margin {
+                obj.set_bottom_margin(margin);
+            }
         }
 
-        fn draw_below_text(&self, context: &cairo::Context) -> Result<(), cairo::Error> {
+        fn draw_below_text(&self, snapshot: &gtk::Snapshot) {
             let view = self.obj();
             let buffer = view.meld_buffer();
-            context.save()?;
-            context.set_line_width(1.0);
-
-            let clip = context.clip_rectangle().unwrap_or(gdk::Rectangle::new(0, 0, 0, 0));
+            // The text is moved below the pixels that are left of its first column.
+            let clip = view.visible_rect();
             let clip_end = clip.y() + clip.height();
             let bounds = (view.line_num_for_y(clip.y()), view.line_num_for_y(clip_end));
-            let x = f64::from(clip.x()) - 0.5;
-            let width = f64::from(clip.width() + 1);
+            let place = (clip.x() as f32, clip.width() as f32);
             let fill_colors = self.fill_colors.borrow().clone();
             let line_colors = self.line_colors.borrow().clone();
 
@@ -489,90 +456,76 @@ mod imp {
             for change in chunk_iter.map(|f| f(bounds.0, bounds.1)).unwrap_or_default() {
                 let y0 = view.y_for_line_num(change.start_a as i32);
                 let y1 = view.y_for_line_num(change.end_a as i32);
-                let height = (y1 - y0 - 1).max(0);
-                context.rectangle(x, f64::from(y0) + 0.5, width, f64::from(height));
-                if change.start_a != change.end_a {
-                    set_source(context, fill_colors.get(change.tag.as_str()));
-                    context.fill_preserve()?;
-                    if is_current.as_ref().is_some_and(|f| f(&change)) {
-                        set_source(context, fill_colors.get("current-chunk-highlight"));
-                        context.fill_preserve()?;
-                    }
-                }
-                set_source(context, line_colors.get(change.tag.as_str()));
-                context.stroke()?;
+                let fill = fill_colors.get(change.tag.as_str());
+                let highlight = fill_colors
+                    .get("current-chunk-highlight")
+                    .filter(|_| is_current.as_ref().is_some_and(|f| f(&change)));
+                let line = line_colors.get(change.tag.as_str());
+                draw_change(snapshot, place, (y0, y1), &[fill, highlight], line);
             }
 
             // The space after the last line, if it is visible, has its own background.
             let (end_y, end_height) = view.line_yrange(&buffer.end_iter());
             let end_y = end_y + end_height;
-            let visible_bottom_margin = clip_end - end_y;
-            if visible_bottom_margin > 0 {
-                let height = f64::from(visible_bottom_margin);
-                context.rectangle(x + 1.0, f64::from(end_y), width - 1.0, height);
-                set_source(context, fill_colors.get("overscroll"));
-                context.fill()?;
-            }
+            let height = (clip_end - end_y) as f32;
+            let rect = [place.0, end_y as f32, place.1, height];
+            fill_rect(snapshot, fill_colors.get("overscroll"), rect);
 
             // Paint current line highlight
-            if view.highlight_current_line_local() && view.is_focus() {
-                if let (Some(mark), Some(colour)) =
-                    (buffer.get_insert(), self.highlight_color.get())
-                {
-                    let (y, height) = view.line_yrange(&buffer.iter_at_mark(&mark));
-                    context.rectangle(x, f64::from(y), width, f64::from(height));
-                    set_source(context, Some(&colour));
-                    context.fill()?;
-                }
+            if view.highlight_current_line_local() && view.has_focus() {
+                let (y, height) = view.line_yrange(&buffer.iter_at_mark(&buffer.get_insert()));
+                let rect = [place.0, y as f32, place.1, height as f32];
+                fill_rect(snapshot, self.highlight_color.get().as_ref(), rect);
             }
 
             // Draw syncpoint indicator lines
             for mark in self.syncpoints.borrow().iter().flatten() {
                 let line = buffer.iter_at_mark(mark).line();
-                if let Some(colour) = self.syncpoint_color.get() {
-                    if bounds.0 <= line && line <= bounds.1 {
-                        let y = view.y_for_line_num(line);
-                        context.rectangle(x, f64::from(y) - 0.5, width, 1.0);
-                        set_source(context, Some(&colour));
-                        context.stroke()?;
-                    }
+                if bounds.0 <= line && line <= bounds.1 {
+                    let y = view.y_for_line_num(line) as f32;
+                    let rect = [place.0, y - 1.0, place.1, 2.0];
+                    fill_rect(snapshot, self.syncpoint_color.get().as_ref(), rect);
                 }
             }
 
-            self.draw_animations(context, &buffer, x, width)?;
-            context.restore()
+            self.draw_animations(snapshot, &buffer, place);
         }
 
         /// Draw all animated chunks, and update the states of the animations.
         fn draw_animations(
             &self,
-            context: &cairo::Context,
+            snapshot: &gtk::Snapshot,
             buffer: &MeldBuffer,
-            x: f64,
-            width: f64,
-        ) -> Result<(), cairo::Error> {
+            (x, width): (f32, f32),
+        ) {
             let view = self.obj();
             let mut running = Vec::new();
             for c in self.animations.take() {
                 let now = glib::monotonic_time();
-                let percent = ((now - c.start_time) as f64 / c.duration as f64).min(1.0);
-                let mix = |start: f64, end: f64| start + (end - start) * percent;
+                let percent = ((now - c.start_time) as f32 / c.duration as f32).min(1.0);
+                let mix = |start: f32, end: f32| start + (end - start) * percent;
                 let mut y0 = view.line_yrange(&buffer.iter_at_mark(&c.start_mark)).0;
                 let y1 = view.line_yrange(&buffer.iter_at_mark(&c.end_mark)).0;
                 if y0 == y1 {
                     y0 -= 1;
                 }
                 let (start, end) = (&c.start_rgba, &c.end_rgba);
-                context.set_source_rgba(
+                let colour = gdk::RGBA::new(
                     mix(start.red(), end.red()),
                     mix(start.green(), end.green()),
                     mix(start.blue(), end.blue()),
                     mix(start.alpha(), end.alpha()),
                 );
-                context.rectangle(x, f64::from(y0), width, f64::from(y1 - y0));
+                let (y0, y1) = (y0 as f32, y1 as f32);
                 match c.kind {
-                    AnimationType::Stroke => context.stroke()?,
-                    AnimationType::Fill => context.fill()?,
+                    AnimationType::Fill => {
+                        fill_rect(snapshot, Some(&colour), [x, y0, width, y1 - y0]);
+                    }
+                    AnimationType::Stroke => {
+                        for y in [y0, y1] {
+                            fill_rect(snapshot, Some(&colour), [x, y - 0.5, width, 1.0]);
+                        }
+                    }
                 }
                 if now <= c.start_time + c.duration {
                     running.push(c);
@@ -583,23 +536,18 @@ mod imp {
             }
             let is_running = !running.is_empty();
             self.animations.borrow_mut().extend(running);
-            let has_source = self.animation_source.borrow().is_some();
-            if is_running && !has_source {
-                let weak = view.downgrade();
-                let source = glib::idle_add_local(move || match weak.upgrade() {
-                    Some(view) => {
-                        view.queue_draw();
+            if is_running && !self.is_animating.replace(true) {
+                view.add_tick_callback(|view, _| {
+                    view.queue_draw();
+                    let is_running = !view.imp().animations.borrow().is_empty();
+                    view.imp().is_animating.set(is_running);
+                    if is_running {
                         glib::ControlFlow::Continue
+                    } else {
+                        glib::ControlFlow::Break
                     }
-                    None => glib::ControlFlow::Break,
                 });
-                self.animation_source.replace(Some(source));
-            } else if !is_running && has_source {
-                if let Some(source) = self.animation_source.take() {
-                    source.remove();
-                }
             }
-            Ok(())
         }
     }
 }
@@ -619,11 +567,7 @@ mod commit_imp {
     impl ObjectSubclass for CommitMessageSourceView {
         const NAME: &'static str = "CommitMessageSourceView";
         type Type = super::CommitMessageSourceView;
-        type ParentType = sourceview4::View;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-        }
+        type ParentType = sourceview5::View;
     }
 
     #[glib::derived_properties]
@@ -640,17 +584,15 @@ mod commit_imp {
                         ("enable-space-drawer", "enable-space-drawer"),
                     ],
                 );
-                if let Some(drawer) = obj.space_drawer() {
-                    obj.bind_property("enable-space-drawer", &drawer, "enable-matrix")
-                        .sync_create()
-                        .build();
-                }
+                obj.bind_property("enable-space-drawer", &obj.space_drawer(), "enable-matrix")
+                    .sync_create()
+                    .build();
             }
             self.parent_realize();
         }
     }
-    impl ContainerImpl for CommitMessageSourceView {}
-    crate::subclassable!(CommitMessageSourceView: sourceview4::View, gtk::TextView);
+    impl TextViewImpl for CommitMessageSourceView {}
+    impl ViewImpl for CommitMessageSourceView {}
 }
 
 mod map_imp {
@@ -668,43 +610,28 @@ mod map_imp {
     impl ObjectSubclass for MeldSourceMap {
         const NAME: &'static str = "MeldSourceMap";
         type Type = super::MeldSourceMap;
-        type ParentType = sourceview4::Map;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-            let class = class as *mut _ as *mut ffi::GtkTextViewClass;
-            unsafe { (*class).draw_layer = Some(map_draw_layer) };
-        }
+        type ParentType = sourceview5::Map;
     }
 
-    unsafe extern "C" fn map_draw_layer(
-        view: *mut ffi::GtkTextView,
-        layer: ffi::GtkTextViewLayer,
-        context: *mut cairo::ffi::cairo_t,
-    ) {
-        let imp = (*(view as *mut <MeldSourceMap as ObjectSubclass>::Instance)).imp();
-        if layer == ffi::GTK_TEXT_VIEW_LAYER_BELOW_TEXT {
-            guard(|| imp.draw_below_text(&from_glib_none(context)));
-        }
-        let parent = MeldSourceMap::type_data().as_ref().parent_class();
-        if let Some(f) = (*(parent as *mut ffi::GtkTextViewClass)).draw_layer {
-            f(view, layer, context);
+    impl TextViewImpl for MeldSourceMap {
+        fn snapshot_layer(&self, layer: gtk::TextViewLayer, snapshot: gtk::Snapshot) {
+            if layer == gtk::TextViewLayer::BelowText {
+                guard(|| self.draw_below_text(&snapshot));
+            }
+            self.parent_snapshot_layer(layer, snapshot);
         }
     }
+    impl ViewImpl for MeldSourceMap {}
 
     impl MeldSourceMap {
-        fn draw_below_text(&self, context: &cairo::Context) -> Result<(), cairo::Error> {
+        fn draw_below_text(&self, snapshot: &gtk::Snapshot) {
             let map = self.obj();
             let parent = map.view().and_then(|v| v.downcast::<super::MeldSourceView>().ok());
-            let Some(parent) = parent else { return Ok(()) };
-            let Some(chunk_iter) = parent.imp().chunk_iter.borrow().clone() else { return Ok(()) };
+            let Some(parent) = parent else { return };
+            let Some(chunk_iter) = parent.imp().chunk_iter.borrow().clone() else { return };
             let fill_colors = parent.imp().fill_colors.borrow().clone();
 
-            context.save()?;
-            context.set_line_width(1.0);
-            let clip = context.clip_rectangle().unwrap_or(gdk::Rectangle::new(0, 0, 0, 0));
-            let x = f64::from(clip.x()) - 0.5;
-            let width = f64::from(clip.width() + 1);
+            let clip = map.visible_rect();
             let first = map.line_num_for_y(clip.y());
             let last = map.line_num_for_y(clip.y() + clip.height());
             for change in chunk_iter(first, last) {
@@ -712,16 +639,11 @@ mod map_imp {
                     // We don't have room to paint inserts in this widget
                     continue;
                 }
-                let y0 = map.y_for_line_num(change.start_a as i32);
-                let y1 = map.y_for_line_num(change.end_a as i32);
-                let height = (y1 - y0 - 1).max(0);
-                context.rectangle(x, f64::from(y0) + 0.5, width, f64::from(height));
-                if let Some(colour) = fill_colors.get(change.tag.as_str()) {
-                    set_source(context, Some(colour));
-                }
-                context.fill()?;
+                let y0 = map.y_for_line_num(change.start_a as i32) as f32;
+                let y1 = map.y_for_line_num(change.end_a as i32) as f32;
+                let rect = [clip.x() as f32, y0, clip.width() as f32, (y1 - y0).max(1.0)];
+                fill_rect(snapshot, fill_colors.get(change.tag.as_str()), rect);
             }
-            context.restore()
         }
     }
 
@@ -733,54 +655,54 @@ mod map_imp {
         }
     }
     impl WidgetImpl for MeldSourceMap {
-        fn draw(&self, context: &gtk::cairo::Context) -> glib::Propagation {
-            if super::draw_later(&*self.obj()) {
-                return glib::Propagation::Proceed;
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if !super::draw_later(&*self.obj()) {
+                self.parent_snapshot(snapshot);
             }
-            self.parent_draw(context)
         }
 
-        fn preferred_width(&self) -> (i32, i32) {
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
             const COMPACT_MODE_WIDTH: i32 = 40;
-            if self.compact_view.get() {
-                (COMPACT_MODE_WIDTH, COMPACT_MODE_WIDTH)
+            if self.compact_view.get() && orientation == gtk::Orientation::Horizontal {
+                (COMPACT_MODE_WIDTH, COMPACT_MODE_WIDTH, -1, -1)
             } else {
-                self.parent_preferred_width()
+                self.parent_measure(orientation, for_size)
             }
         }
     }
-    impl ContainerImpl for MeldSourceMap {}
-    crate::subclassable!(MeldSourceMap: sourceview4::Map, sourceview4::View, gtk::TextView);
+    crate::subclassable!(MeldSourceMap: sourceview5::Map);
 }
 
 glib::wrapper! {
     pub struct MeldSourceView(ObjectSubclass<imp::MeldSourceView>)
-        @extends sourceview4::View, gtk::TextView, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable, gtk::Scrollable;
+        @extends sourceview5::View, gtk::TextView, gtk::Widget,
+        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::Scrollable;
 }
 
 glib::wrapper! {
     pub struct CommitMessageSourceView(ObjectSubclass<commit_imp::CommitMessageSourceView>)
-        @extends sourceview4::View, gtk::TextView, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable, gtk::Scrollable;
+        @extends sourceview5::View, gtk::TextView, gtk::Widget,
+        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::Scrollable;
 }
 
 glib::wrapper! {
     pub struct MeldSourceMap(ObjectSubclass<map_imp::MeldSourceMap>)
-        @extends sourceview4::Map, sourceview4::View, gtk::TextView, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable, gtk::Scrollable;
+        @extends sourceview5::Map, sourceview5::View, gtk::TextView, gtk::Widget,
+        @implements gtk::Accessible, gtk::AccessibleText, gtk::Buildable, gtk::ConstraintTarget,
+            gtk::Scrollable;
 }
 
 impl MeldSourceView {
     pub fn meld_buffer(&self) -> MeldBuffer {
-        self.buffer().and_downcast().expect("the constructor sets a MeldBuffer")
+        self.buffer().downcast().expect("the constructor sets a MeldBuffer")
     }
 
     /// Whether GTK is just changing the height of the text and has not adapted the adjustment yet.
     pub fn is_position_temporary(&self) -> bool {
-        let Some((buffer, adjustment)) = self.buffer().zip(self.vadjustment()) else {
-            return false;
-        };
+        let Some(adjustment) = self.vadjustment() else { return false };
+        let buffer = self.buffer();
         let (y, height) = self.line_yrange(&buffer.end_iter());
         f64::from(y + height + self.top_margin() + self.bottom_margin()) > adjustment.upper()
     }
@@ -789,8 +711,8 @@ impl MeldSourceView {
     pub fn jump_to_line(&self, line: i32, y_align: f64) {
         const TAG: &str = "meld-measure";
         let buffer = self.meld_buffer();
-        let start = buffer.iter_at_line(line);
-        let Some(mark) = buffer.create_mark(None, &start, true) else { return };
+        let start = buffer.start_of_line(line);
+        let mark = buffer.create_mark(None, &start, true);
         let (Some(horizontal), Some(vertical)) = (self.hadjustment(), self.vadjustment()) else {
             return;
         };
@@ -799,24 +721,24 @@ impl MeldSourceView {
         buffer.delete_mark(&mark);
         // This would only happen after measuring all lines, except if a line has become invalid.
         // The tag changes nothing, but GTK does not know that.
-        if let Some(table) = buffer.tag_table().filter(|t| t.lookup(TAG).is_none()) {
-            table.add(&gtk::TextTag::builder().name(TAG).scale(1.0).build());
+        if buffer.tag_table().lookup(TAG).is_none() {
+            buffer.tag_table().add(&gtk::TextTag::builder().name(TAG).scale(1.0).build());
         }
         let mut end = start;
         end.forward_line();
         buffer.apply_tag_by_name(TAG, &start, &end);
         buffer.remove_tag_by_name(TAG, &start, &end);
         // Now it happens when idle, or whenever the view gets its size, also if that is the same.
-        self.imp().parent_size_allocate(&self.allocation());
+        self.imp().parent_size_allocate(self.width(), self.height(), self.baseline());
         // GTK has begun to move there slowly, which goes wrong if the heights change meanwhile.
-        let y = f64::from(self.line_yrange(&buffer.iter_at_line(line)).0);
+        let y = f64::from(self.line_yrange(&buffer.start_of_line(line)).0);
         vertical.set_value((y - y_align * vertical.page_size()).floor());
         horizontal.set_value(x);
     }
 
     /// The approximate height of a line.
     pub fn line_height(&self) -> i32 {
-        self.imp().line_height()
+        self.create_pango_layout(Some("X")).pixel_size().1
     }
 
     /// Set the functions that tell which changes to draw.
@@ -830,7 +752,15 @@ impl MeldSourceView {
         check.is_some_and(|f| f(chunk))
     }
 
-    pub fn set_line_renderer(&self, renderer: &impl IsA<sourceview4::GutterRenderer>) {
+    /// Call the function when the user asks for the context menu with the keyboard.
+    pub fn connect_show_menu(&self, f: impl Fn(&Self) + 'static) {
+        self.connect_local("show-menu", false, move |args| {
+            f(&args[0].get().ok()?);
+            None
+        });
+    }
+
+    pub fn set_line_renderer(&self, renderer: &impl IsA<sourceview5::GutterRenderer>) {
         self.imp().line_renderer.replace(Some(renderer.clone().upcast()));
     }
 
@@ -845,7 +775,7 @@ impl MeldSourceView {
         colour_name: &str,
         duration: i64,
         kind: AnimationType,
-        starting_alpha: f64,
+        starting_alpha: f32,
     ) {
         if !self.is_realized() {
             return;

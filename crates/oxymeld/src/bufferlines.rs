@@ -21,7 +21,7 @@
 //!
 //! Only hashes of the lines are kept, not another copy of the text.
 
-use crate::buffer::MeldBuffer;
+use crate::buffer::{BufferPlaces, MeldBuffer};
 use gtk::glib;
 use gtk::prelude::*;
 use oxymeld_core::line::LineKey;
@@ -105,12 +105,12 @@ pub fn split_lines(text: &str) -> impl Iterator<Item = &str> {
 
 /// The text of one line, without the line end.
 pub fn line_text(buffer: &impl IsA<gtk::TextBuffer>, line: i32) -> glib::GString {
-    let start = buffer.iter_at_line(line);
+    let start = buffer.start_of_line(line);
     let mut end = start;
     if !end.ends_line() {
         end.forward_to_line_end();
     }
-    buffer.text(&start, &end, false).unwrap_or_default()
+    buffer.text(&start, &end, false)
 }
 
 /// The text of some lines of a buffer.
@@ -124,10 +124,10 @@ pub enum LineTexts {
 
 impl LineTexts {
     pub fn read(buffer: &impl IsA<gtk::TextBuffer>, lines: Range<usize>) -> Self {
-        let from = buffer.iter_at_line(lines.start as i32);
+        let from = buffer.start_of_line(lines.start as i32);
         let has_next = lines.end < buffer.line_count() as usize;
-        let to = if has_next { buffer.iter_at_line(lines.end as i32) } else { buffer.end_iter() };
-        let text = buffer.text(&from, &to, false).unwrap_or_default();
+        let to = if has_next { buffer.start_of_line(lines.end as i32) } else { buffer.end_iter() };
+        let text = buffer.text(&from, &to, false);
         if !text.as_bytes().contains(&b'\r')
             || Self::is_split_equally(&text, from, lines.len(), has_next)
         {
@@ -176,9 +176,11 @@ impl BufferLines {
         lines.clear_cache();
 
         let first_line = Rc::new(Cell::new(0));
-        buffer.connect_insert_text(glib::clone!(@strong first_line => move |_, iter, _| {
-            first_line.set(iter.line() as usize);
-        }));
+        buffer.connect_insert_text(glib::clone!(
+            #[strong]
+            first_line,
+            move |_, iter, _| first_line.set(iter.line() as usize)
+        ));
         let weak = Rc::downgrade(&lines);
         buffer.connect_local("insert-text", true, move |args| {
             let end = args[1].get::<gtk::TextIter>().ok()?.line() as usize;
@@ -219,11 +221,10 @@ impl BufferLines {
 
         let mut filter_failed = false;
         if start < end {
-            let from = self.buffer.iter_at_line(start as i32);
+            let from = self.buffer.start_of_line(start as i32);
             let to = self.buffer.iter_at_line_or_eof(end as i32);
             let texts = LineTexts::read(&self.buffer, start..end);
-            let table = self.buffer.tag_table();
-            let dimmed = table.and_then(|t| t.lookup("dimmed"));
+            let dimmed = self.buffer.tag_table().lookup("dimmed");
             if let Some(dimmed) = &dimmed {
                 self.buffer.remove_tag(dimmed, &from, &to);
             }
@@ -247,8 +248,9 @@ impl BufferLines {
                     for range in ranges {
                         let line = (start + i) as i32;
                         let at = |chars| self.buffer.iter_at_line_offset(line, chars as i32);
-                        if let Some(dimmed) = &dimmed {
-                            self.buffer.apply_tag(dimmed, &at(range.chars.0), &at(range.chars.1));
+                        let range = at(range.chars.0).zip(at(range.chars.1));
+                        if let Some((dimmed, (from, to))) = dimmed.as_ref().zip(range) {
+                            self.buffer.apply_tag(dimmed, &from, &to);
                         }
                     }
                     key

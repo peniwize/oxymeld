@@ -18,66 +18,65 @@
 // You should have received a copy of the GNU General Public License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-//! Dialogs; a port of the part of `meld/misc.py` that uses GTK.
+//! Dialogs, and handlers that survive errors; a port of the part of `meld/misc.py` that uses GTK.
 
-use gtk::prelude::*;
-use gtk::{gio, ButtonsType, MessageType, ResponseType};
+use adw::prelude::*;
+use adw::ResponseAppearance;
+use gtk::{gio, glib};
+use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
-/// A button of a dialog: label, response and, optionally, a style class.
-pub type DialogButton<'a> = (&'a str, ResponseType, Option<&'a str>);
-
-pub enum Buttons<'a> {
-    Standard(ButtonsType),
-    Custom(&'a [DialogButton<'a>]),
+/// Run a signal handler.  A panic in it is reported by the panic hook and then ignored, like an
+/// exception in Python: unwinding into C code would abort the program and lose unsaved work.
+pub fn guard<R>(f: impl FnOnce() -> R) -> Option<R> {
+    catch_unwind(AssertUnwindSafe(f)).ok()
 }
 
-/// The window to which a dialog about `widget` belongs; without one, the active window.
-pub fn get_modal_parent(widget: Option<&gtk::Widget>) -> Option<gtk::Window> {
-    match widget {
-        Some(widget) => widget.toplevel().and_downcast(),
-        None => gio::Application::default().and_downcast::<gtk::Application>()?.active_window(),
+/// Run something that has to wait, for example for an answer of the user.
+///
+/// GTK 4 has no functions that wait for a dialog.
+pub fn spawn(future: impl Future<Output = ()> + 'static) {
+    glib::spawn_future_local(future);
+}
+
+/// The answer of a dialog that the user has closed without choosing one.
+pub const CANCEL: &str = "cancel";
+
+/// An answer to a question: its name, the label of its button and how that looks.
+pub type Answer<'a> = (&'a str, &'a str, ResponseAppearance);
+
+/// The window to which a dialog without another parent belongs.
+pub fn active_window() -> Option<gtk::Window> {
+    gio::Application::default().and_downcast::<gtk::Application>()?.active_window()
+}
+
+/// A dialog with a question.  `body` must be valid markup.
+pub fn question(heading: &str, body: &str, answers: &[Answer]) -> adw::AlertDialog {
+    let dialog = adw::AlertDialog::new(Some(heading), Some(body));
+    dialog.set_body_use_markup(true);
+    dialog.set_close_response(CANCEL);
+    for &(name, label, appearance) in answers {
+        dialog.add_response(name, label);
+        dialog.set_response_appearance(name, appearance);
+        if appearance == ResponseAppearance::Suggested {
+            dialog.set_default_response(Some(name));
+        }
     }
+    dialog
+}
+
+/// Show a dialog and wait for the name of the chosen answer.
+pub async fn ask(dialog: adw::AlertDialog, parent: Option<&impl IsA<gtk::Widget>>) -> String {
+    let parent = parent.map(|p| p.clone().upcast::<gtk::Widget>());
+    let parent = parent.filter(|p| p.root().is_some()).or_else(|| active_window().and_upcast());
+    dialog.choose_future(parent.as_ref()).await.into()
 }
 
 /// Tell the user about an error.  A last resort, for errors that are not likely.
 ///
 /// `primary` must be plain text, `secondary` valid markup.
-pub fn error_dialog(primary: &str, secondary: &str) -> ResponseType {
-    let buttons = Buttons::Standard(ButtonsType::Close);
-    modal_dialog(primary, secondary, buttons, None, MessageType::Error)
-}
-
-/// Ask the user something that must be known before the program can go on.
-///
-/// `primary` must be plain text, `secondary` valid markup.
-pub fn modal_dialog(
-    primary: &str,
-    secondary: &str,
-    buttons: Buttons,
-    parent: Option<&gtk::Widget>,
-    message_type: MessageType,
-) -> ResponseType {
-    let (standard, custom) = match buttons {
-        Buttons::Standard(standard) => (standard, &[][..]),
-        Buttons::Custom(custom) => (ButtonsType::None, custom),
-    };
-    let dialog = gtk::MessageDialog::new(
-        get_modal_parent(parent).as_ref(),
-        gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT,
-        message_type,
-        standard,
-        primary,
-    );
-    dialog.set_secondary_use_markup(true);
-    dialog.set_secondary_text(Some(secondary));
-    for &(label, response, style_class) in custom {
-        let button = dialog.add_button(label, response);
-        if let Some(class) = style_class {
-            button.style_context().add_class(class);
-        }
-    }
-    let response = dialog.run();
-    // Nothing uses the dialog after this.
-    unsafe { dialog.destroy() };
-    response
+pub fn error_dialog(primary: &str, secondary: &str) {
+    let close = oxymeld_core::i18n::tr("_Close");
+    let answers = [(CANCEL, &close[..], ResponseAppearance::Default)];
+    question(primary, secondary, &answers).present(active_window().as_ref());
 }

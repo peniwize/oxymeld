@@ -32,3 +32,12 @@ pub fn replace_menu_section(menu: &gio::Menu, section: &gio::MenuItem) -> bool {
     menu.insert_item(index, section);
     true
 }
+
+/// A menu with these labels and actions.
+pub fn menu(items: &[(String, &str)]) -> gio::Menu {
+    let menu = gio::Menu::new();
+    for (label, action) in items {
+        menu.append(Some(label), Some(action));
+    }
+    menu
+}

@@ -78,7 +78,6 @@ mod imp {
         type Interfaces = (MeldDoc,);
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             template::bind::<Self>(class);
         }
 
@@ -123,7 +122,6 @@ mod imp {
     }
 
     impl WidgetImpl for ImageDiff {}
-    impl ContainerImpl for ImageDiff {}
     impl BoxImpl for ImageDiff {}
 
     impl TemplateCallbacks for ImageDiff {
@@ -230,7 +228,7 @@ mod imp {
 glib::wrapper! {
     /// Two or three way comparison of image files
     pub struct ImageDiff(ObjectSubclass<imp::ImageDiff>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @extends gtk::Box, gtk::Widget,
         @implements MeldDoc, gtk::Buildable, gtk::Orientable;
 }
 

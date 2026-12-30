@@ -20,6 +20,7 @@
 //! Navigation, scrolling and layout of the file comparison.
 
 use super::{CursorDetails, FileDiff};
+use crate::buffer::BufferPlaces;
 use crate::linkmap::PairChanges;
 use crate::sourceview::AnimationType;
 use crate::ui::gtkutil::is_text_measured;
@@ -150,7 +151,7 @@ impl FileDiff {
                 self.view(pane).jump_to_line(start as i32, 0.5);
                 continue;
             }
-            let mut place = self.buffer(pane).iter_at_line(start as i32);
+            let mut place = self.buffer(pane).start_of_line(start as i32);
             self.view(pane).scroll_to_iter(&mut place, tolerance, true, 0.5, 0.5);
         }
     }
@@ -171,23 +172,21 @@ impl FileDiff {
         let (buffer, view) = (self.buffer(pane), self.view(pane));
         let (start, end) = (chunk.start_a as i32, chunk.end_a as i32);
         if self.imp().cursor.get().line != Some(start) {
-            buffer.place_cursor(&buffer.iter_at_line(start));
+            buffer.place_cursor(&buffer.start_of_line(start));
         }
         // Show the change in all panes, but the cursor in any case.
         let tolerance = if centered { 0.0 } else { 0.2 };
         self.scroll_to_chunk(target, tolerance);
         if !is_text_measured(view) {
             view.jump_to_line(start, 0.5);
-        } else if let Some(cursor) = buffer.get_insert() {
-            view.scroll_to_mark(&cursor, tolerance, true, 0.5, 0.5);
+        } else {
+            view.scroll_to_mark(&buffer.get_insert(), tolerance, true, 0.5, 0.5);
         }
         // Help the eye to find the change.
-        let marks = [start, end]
+        let [start, end] = [start, end]
             .map(|line| buffer.create_mark(None, &buffer.iter_at_line_or_eof(line), true));
-        if let [Some(start), Some(end)] = marks {
-            let kind = AnimationType::Stroke;
-            view.add_fading_highlight((start, end), "focus-highlight", 400_000, kind, 0.3);
-        }
+        let kind = AnimationType::Stroke;
+        view.add_fading_highlight((start, end), "focus-highlight", 400_000, kind, 0.3);
     }
 
     /// Go to the next or the previous change.
@@ -204,7 +203,7 @@ impl FileDiff {
             let is_visible = |index| {
                 let chunk = self.imp().differ.borrow().get_chunk(index, pane, None);
                 chunk.is_some_and(|chunk| {
-                    let start = self.buffer(pane).iter_at_line(chunk.start_a as i32);
+                    let start = self.buffer(pane).start_of_line(chunk.start_a as i32);
                     let y = view.line_yrange(&start).0;
                     area.y() <= y && y <= area.y() + area.height()
                 })
@@ -228,10 +227,8 @@ impl FileDiff {
         if focus {
             view.grab_focus();
         }
-        buffer.place_cursor(&buffer.iter_at_line(line));
-        if let Some(cursor) = buffer.get_insert() {
-            view.scroll_to_mark(&cursor, 0.1, true, 0.5, 0.5);
-        }
+        buffer.place_cursor(&buffer.start_of_line(line));
+        view.scroll_to_mark(&buffer.get_insert(), 0.1, true, 0.5, 0.5);
     }
 
     pub(super) fn move_to_pane(&self, offset: i32) {
@@ -330,7 +327,7 @@ impl FileDiff {
         if is_text_measured(view) {
             return false;
         }
-        let height = |line: i32| view.line_yrange(&buffer.iter_at_line(line)).1;
+        let height = |line: i32| view.line_yrange(&buffer.start_of_line(line)).1;
         let known_height = height(line);
         if known_height == 0 {
             return true;
@@ -406,7 +403,7 @@ impl FileDiff {
             let other_line = other_begin as f64 + fraction * (other_end - other_begin) as f64;
 
             let view = self.view(pane);
-            let place = self.buffer(pane).iter_at_line(other_line as i32);
+            let place = self.buffer(pane).start_of_line(other_line as i32);
             self.measure_at(pane, place.line(), syncpoint);
             let (y, height) = view.line_yrange(&place);
             let line_part = if place.is_end() { 1.0 } else { other_line - other_line.trunc() };

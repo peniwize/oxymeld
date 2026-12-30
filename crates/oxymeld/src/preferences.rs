@@ -30,7 +30,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gio, glib, CompositeTemplate};
 use oxymeld_core::i18n::tr;
 use pyre::filters::{FilterEntry, FilterType};
-use sourceview4::prelude::*;
+use sourceview5::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
 
 /// Call `f` whenever the contents of the list change.
@@ -104,7 +104,6 @@ mod filter_list {
         type ParentType = gtk::Box;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             template::bind::<Self>(class);
         }
 
@@ -115,7 +114,6 @@ mod filter_list {
 
     impl ObjectImpl for FilterList {}
     impl WidgetImpl for FilterList {}
-    impl ContainerImpl for FilterList {}
     impl BoxImpl for FilterList {}
 
     impl TemplateCallbacks for FilterList {
@@ -155,7 +153,7 @@ mod filter_list {
 glib::wrapper! {
     /// The list of the file name filters or of the text filters.
     pub struct FilterList(ObjectSubclass<filter_list::FilterList>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @extends gtk::Box, gtk::Widget,
         @implements gtk::Buildable, gtk::Orientable;
 }
 
@@ -234,7 +232,6 @@ mod column_list {
         type ParentType = gtk::Box;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             template::bind::<Self>(class);
         }
 
@@ -245,7 +242,6 @@ mod column_list {
 
     impl ObjectImpl for ColumnList {}
     impl WidgetImpl for ColumnList {}
-    impl ContainerImpl for ColumnList {}
     impl BoxImpl for ColumnList {}
 
     impl TemplateCallbacks for ColumnList {
@@ -270,7 +266,7 @@ mod column_list {
 glib::wrapper! {
     /// The list of the columns of folder comparisons.
     pub struct ColumnList(ObjectSubclass<column_list::ColumnList>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @extends gtk::Box, gtk::Widget,
         @implements gtk::Buildable, gtk::Orientable;
 }
 
@@ -374,7 +370,6 @@ macro_rules! gsettings_combo_box {
                 type ParentType = gtk::ComboBox;
 
                 fn class_init(class: &mut Self::Class) {
-                    crate::subclass::keep_style_path::<Self>(class);
                 }
             }
 
@@ -395,7 +390,7 @@ macro_rules! gsettings_combo_box {
 
         glib::wrapper! {
             pub struct $name(ObjectSubclass<$module::$name>)
-                @extends gtk::ComboBox, gtk::Bin, gtk::Container, gtk::Widget,
+                @extends gtk::ComboBox, gtk::Widget,
                 @implements gtk::Buildable, gtk::CellLayout, gtk::CellEditable;
         }
     };
@@ -485,7 +480,6 @@ mod dialog {
         type ParentType = gtk::Dialog;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             GSettingsIntComboBox::ensure_type();
             GSettingsBoolComboBox::ensure_type();
             GSettingsStringComboBox::ensure_type();
@@ -499,8 +493,6 @@ mod dialog {
 
     impl ObjectImpl for PreferencesDialog {}
     impl WidgetImpl for PreferencesDialog {}
-    impl ContainerImpl for PreferencesDialog {}
-    impl BinImpl for PreferencesDialog {}
     impl WindowImpl for PreferencesDialog {}
     impl DialogImpl for PreferencesDialog {}
 
@@ -589,7 +581,7 @@ mod dialog {
             bind("overview-map-style", self.combo_overview_map.upcast_ref(), value);
             bind("vc-merge-file-order", self.combo_merge_order.upcast_ref(), value);
 
-            if let Some(manager) = sourceview4::StyleSchemeManager::default() {
+            if let Some(manager) = sourceview5::StyleSchemeManager::default() {
                 for id in manager.scheme_ids() {
                     let Some(scheme) = manager.scheme(&id) else { continue };
                     let row: [(u32, &dyn ToValue); 2] = [(0, &id), (1, &scheme.name())];
@@ -603,7 +595,7 @@ mod dialog {
 
 glib::wrapper! {
     pub struct PreferencesDialog(ObjectSubclass<dialog::PreferencesDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Bin, gtk::Container, gtk::Widget,
+        @extends gtk::Dialog, gtk::Window, gtk::Widget,
         @implements gtk::Buildable;
 }
 

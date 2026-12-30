@@ -18,17 +18,16 @@
 
 //! The buttons beside changes, to copy or delete them; a port of `meld/actiongutter.py`.
 
+use crate::buffer::BufferPlaces;
+use crate::misc::guard;
 use crate::settings::meld_settings;
-use crate::sourceview::{LinePositions, MeldSourceView};
+use crate::sourceview::{draw_change, LinePositions, MeldSourceView};
 use crate::style::{common_theme, ColourMap};
-use crate::ui::gtkutil::{button_style, set_source};
-use glib::{Propagation, Properties};
-use gtk::cairo::{self, Context};
-use gtk::gdk::{self, EventMask};
-use gtk::gdk_pixbuf::Pixbuf;
+use crate::ui::gtkutil::popup_menu;
+use gtk::gdk::RGBA;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, StateFlags, TextDirection};
+use gtk::{gio, glib, graphene, gsk, TextDirection};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::matchers::myers::{DiffChunk, Tag};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -55,216 +54,176 @@ type ActionHandler = Rc<dyn Fn(ChunkAction, &DiffChunk)>;
 
 /// Size of the icons in pixels
 const ICON_SIZE: i32 = 16;
+const BUTTON_RADIUS: f32 = 5.0;
 
 mod imp {
     use super::*;
 
     struct Button {
-        x: (f64, f64),
-        y: (f64, f64),
+        x: (f32, f32),
+        y: (f32, f32),
         chunk: DiffChunk,
     }
 
-    struct Icons {
-        replace: Option<Pixbuf>,
-        delete: Option<Pixbuf>,
-        insert: Option<Pixbuf>,
+    pub struct Views {
+        /// The view whose changes are displayed
+        pub source: MeldSourceView,
+        /// The view into which they can be copied
+        pub target: MeldSourceView,
+        pub icon_direction: TextDirection,
     }
 
-    #[derive(Properties)]
-    #[properties(wrapper_type = super::ActionGutter)]
+    #[derive(Default)]
     pub struct ActionGutter {
         pub mode: Cell<ActionMode>,
         /// Sorted by position
         pub chunks: RefCell<Vec<DiffChunk>>,
-        #[property(get, construct_only, builder(TextDirection::Ltr))]
-        icon_direction: Cell<TextDirection>,
-        /// The view whose changes are displayed
-        #[property(get, set = Self::set_source_view, nullable)]
-        source_view: RefCell<Option<MeldSourceView>>,
-        /// The view into which they can be copied
-        #[property(get, set = Self::set_target_view, nullable)]
-        target_view: RefCell<Option<MeldSourceView>>,
+        pub views: OnceCell<Views>,
         pub handler: RefCell<Option<ActionHandler>>,
-        editable_handlers: [Cell<Option<glib::SignalHandlerId>>; 2],
-        icons: OnceCell<Icons>,
         buttons: RefCell<Vec<Button>>,
         /// The change with the button under the pointer
         pub pointer_chunk: Cell<Option<DiffChunk>>,
         pressed_chunk: Cell<Option<DiffChunk>>,
-        motion_controller: OnceCell<gtk::EventControllerMotion>,
         colours: RefCell<(ColourMap, ColourMap)>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
-    }
-
-    impl Default for ActionGutter {
-        fn default() -> Self {
-            ActionGutter {
-                mode: Cell::default(),
-                chunks: RefCell::default(),
-                icon_direction: Cell::new(TextDirection::Ltr),
-                source_view: RefCell::default(),
-                target_view: RefCell::default(),
-                handler: RefCell::default(),
-                editable_handlers: Default::default(),
-                icons: OnceCell::new(),
-                buttons: RefCell::default(),
-                pointer_chunk: Cell::default(),
-                pressed_chunk: Cell::default(),
-                motion_controller: OnceCell::new(),
-                colours: RefCell::default(),
-                settings_handler: RefCell::default(),
-            }
-        }
+        /// The change that the open menu is for
+        menu_chunk: Cell<Option<DiffChunk>>,
     }
 
     #[glib::object_subclass]
     impl ObjectSubclass for ActionGutter {
         const NAME: &'static str = "ActionGutter";
         type Type = super::ActionGutter;
-        type ParentType = gtk::DrawingArea;
+        type ParentType = gtk::Widget;
 
         fn class_init(class: &mut Self::Class) {
             class.set_css_name("action-gutter");
         }
     }
 
-    #[glib::derived_properties]
     impl ObjectImpl for ActionGutter {
         fn constructed(&self) {
             self.parent_constructed();
-            let weak = self.obj().downgrade();
-            let motion = gtk::EventControllerMotion::new(&*self.obj());
-            motion.set_propagation_phase(gtk::PropagationPhase::Target);
+            let obj = self.obj();
+            obj.set_width_request(20);
+            obj.set_overflow(gtk::Overflow::Hidden);
+
+            let motion = gtk::EventControllerMotion::new();
+            let weak = obj.downgrade();
             let update = move |position| {
                 if let Some(obj) = weak.upgrade() {
                     obj.imp().update_pointer_chunk(position);
                 }
             };
-            motion
-                .connect_enter(glib::clone!(@strong update => move |_, x, y| update(Some((x, y)))));
-            motion.connect_leave(glib::clone!(@strong update => move |_| update(None)));
+            let enter = update.clone();
+            motion.connect_enter(move |_, x, y| enter(Some((x, y))));
+            let leave = update.clone();
+            motion.connect_leave(move |_| leave(None));
             motion.connect_motion(move |_, x, y| update(Some((x, y))));
-            let _ = self.motion_controller.set(motion);
+            obj.add_controller(motion);
+
+            let click = gtk::GestureClick::new();
+            let weak = obj.downgrade();
+            click.connect_pressed(move |_, _, x, y| {
+                let Some(obj) = weak.upgrade() else { return };
+                // With a touch screen there was no movement before.
+                obj.imp().update_pointer_chunk(Some((x, y)));
+                obj.imp().pressed_chunk.set(obj.imp().pointer_chunk.get());
+                obj.queue_draw();
+            });
+            let weak = obj.downgrade();
+            click.connect_released(move |_, _, x, y| {
+                let Some(obj) = weak.upgrade() else { return };
+                obj.imp().update_pointer_chunk(Some((x, y)));
+                let pressed = obj.imp().pressed_chunk.take();
+                if let Some(chunk) = pressed.filter(|_| pressed == obj.imp().pointer_chunk.get()) {
+                    guard(|| obj.imp().activate_chunk(chunk, (x, y)));
+                }
+                obj.queue_draw();
+            });
+            obj.add_controller(click);
+
+            let actions = gio::SimpleActionGroup::new();
+            for (name, action) in
+                [("copy-up", ChunkAction::CopyUp), ("copy-down", ChunkAction::CopyDown)]
+            {
+                let entry = gio::SimpleAction::new(name, None);
+                let weak = obj.downgrade();
+                entry.connect_activate(move |_, _| {
+                    let Some(obj) = weak.upgrade() else { return };
+                    if let Some(chunk) = obj.imp().menu_chunk.take() {
+                        guard(|| obj.imp().run_action(action, &chunk));
+                    }
+                });
+                actions.add_action(&entry);
+            }
+            obj.insert_action_group("gutter", Some(&actions));
+
+            self.colours.replace(common_theme());
+            let weak = obj.downgrade();
+            let handler = meld_settings().connect_changed(move |_, key| {
+                if let Some(obj) = weak.upgrade().filter(|_| key == "style-scheme") {
+                    obj.imp().colours.replace(common_theme());
+                    obj.queue_draw();
+                }
+            });
+            self.settings_handler.replace(Some(handler));
         }
 
         fn dispose(&self) {
             if let Some(handler) = self.settings_handler.take() {
                 meld_settings().disconnect(handler);
             }
+            while let Some(child) = self.obj().first_child() {
+                child.unparent();
+            }
         }
     }
 
-    impl DrawingAreaImpl for ActionGutter {}
-
     impl WidgetImpl for ActionGutter {
-        fn realize(&self) {
-            self.obj().set_events(
-                EventMask::ENTER_NOTIFY_MASK
-                    | EventMask::LEAVE_NOTIFY_MASK
-                    | EventMask::POINTER_MOTION_MASK
-                    | EventMask::BUTTON_PRESS_MASK
-                    | EventMask::BUTTON_RELEASE_MASK
-                    | EventMask::SCROLL_MASK,
-            );
-            self.colours.replace(common_theme());
-            if self.settings_handler.borrow().is_none() {
-                let weak = self.obj().downgrade();
-                let handler = meld_settings().connect_changed(move |_, key| {
-                    if let Some(obj) = weak.upgrade().filter(|_| key == "style-scheme") {
-                        obj.imp().colours.replace(common_theme());
-                    }
-                });
-                self.settings_handler.replace(Some(handler));
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
+            if let Some(views) = self.views.get().filter(|v| v.source.is_realized()) {
+                self.draw_chunks(snapshot, &views.source);
             }
-            self.parent_realize();
         }
 
-        fn button_press_event(&self, event: &gdk::EventButton) -> Propagation {
-            if let Some(chunk) = self.pointer_chunk.get() {
-                self.pressed_chunk.set(Some(chunk));
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            self.parent_size_allocate(width, height, baseline);
+            // The menu
+            if let Some(popover) = self.obj().first_child().and_downcast::<gtk::Popover>() {
+                popover.present();
             }
-            self.parent_button_press_event(event)
-        }
-
-        fn button_release_event(&self, event: &gdk::EventButton) -> Propagation {
-            let pressed = self.pressed_chunk.take();
-            if let Some(chunk) = pressed.filter(|_| pressed == self.pointer_chunk.get()) {
-                self.activate_chunk(chunk);
-            }
-            self.parent_button_release_event(event)
-        }
-
-        fn draw(&self, context: &Context) -> Propagation {
-            let view = self.source_view.borrow().clone();
-            if let Some(view) = view.filter(|v| v.is_realized()) {
-                // cairo keeps an error itself; there is nothing to do about it here.
-                let _ = self.draw_chunks(context, &view);
-            }
-            Propagation::Proceed
         }
     }
 
     impl ActionGutter {
-        fn set_source_view(&self, view: Option<MeldSourceView>) {
-            self.replace_view(&self.source_view, &self.editable_handlers[0], view);
-        }
-
-        fn set_target_view(&self, view: Option<MeldSourceView>) {
-            self.replace_view(&self.target_view, &self.editable_handlers[1], view);
-        }
-
-        fn replace_view(
-            &self,
-            old: &RefCell<Option<MeldSourceView>>,
-            handler: &Cell<Option<glib::SignalHandlerId>>,
-            view: Option<MeldSourceView>,
-        ) {
-            let weak = self.obj().downgrade();
-            let new_handler = view.as_ref().map(|view| {
-                view.connect_editable_notify(move |_| {
-                    if let Some(obj) = weak.upgrade() {
-                        obj.queue_draw();
-                    }
-                })
-            });
-            let old_view = old.replace(view);
-            if let (Some(view), Some(handler)) = (old_view, handler.replace(new_handler)) {
-                view.disconnect(handler);
-            }
-            self.obj().queue_draw();
-        }
-
-        fn icon(&self, mode: ActionMode) -> Option<&Pixbuf> {
-            let icons = self.icons.get_or_init(|| {
-                let theme = gtk::IconTheme::default();
-                let load = |name: &str| {
-                    let name = format!("meld-change-{name}");
-                    let flags = gtk::IconLookupFlags::empty();
-                    match theme.as_ref()?.load_icon(&name, ICON_SIZE, flags) {
-                        Ok(icon) => icon,
-                        Err(error) => {
-                            glib::g_critical!("oxymeld", "Icon {name} is not installed: {error}");
-                            None
-                        }
-                    }
-                };
-                let is_rtl = self.icon_direction.get() == TextDirection::Rtl;
-                Icons {
-                    replace: load(if is_rtl { "apply-left" } else { "apply-right" }),
-                    delete: load("delete"),
-                    insert: load("copy"),
-                }
-            });
+        fn icon_name(&self, mode: ActionMode) -> &'static str {
+            let direction = self.views.get().map(|v| v.icon_direction);
             match mode {
-                ActionMode::Replace => icons.replace.as_ref(),
-                ActionMode::Delete => icons.delete.as_ref(),
-                ActionMode::Insert => icons.insert.as_ref(),
+                ActionMode::Replace if direction == Some(TextDirection::Rtl) => {
+                    "meld-change-apply-left"
+                }
+                ActionMode::Replace => "meld-change-apply-right",
+                ActionMode::Delete => "meld-change-delete",
+                ActionMode::Insert => "meld-change-copy",
             }
+        }
+
+        fn icon(&self, mode: ActionMode) -> gtk::IconPaintable {
+            // The theme keeps icons that have been loaded.
+            gtk::IconTheme::for_display(&self.obj().display()).lookup_icon(
+                self.icon_name(mode),
+                &[],
+                ICON_SIZE,
+                self.obj().scale_factor(),
+                TextDirection::Ltr,
+                gtk::IconLookupFlags::empty(),
+            )
         }
 
         fn update_pointer_chunk(&self, position: Option<(f64, f64)>) {
             let chunk = position.and_then(|(x, y)| {
+                let (x, y) = (x as f32, y as f32);
                 let is_inside = |b: &&Button| b.y.0 <= y && y <= b.y.1 && b.x.0 <= x && x <= b.x.1;
                 self.buttons.borrow().iter().find(is_inside).map(|b| b.chunk)
             });
@@ -280,31 +239,19 @@ mod imp {
             }
         }
 
-        fn activate_chunk(&self, chunk: DiffChunk) {
+        fn activate_chunk(&self, chunk: DiffChunk, position: (f64, f64)) {
             match self.classify(&chunk) {
                 Some(ActionMode::Replace) => self.run_action(ChunkAction::Replace, &chunk),
                 Some(ActionMode::Delete) => self.run_action(ChunkAction::Delete, &chunk),
-                Some(ActionMode::Insert) => self.copy_menu(chunk).popup_at_pointer(None),
+                Some(ActionMode::Insert) => {
+                    self.menu_chunk.set(Some(chunk));
+                    let menu = gio::Menu::new();
+                    menu.append(Some(&tr("Copy _up")), Some("gutter.copy-up"));
+                    menu.append(Some(&tr("Copy _down")), Some("gutter.copy-down"));
+                    popup_menu(&*self.obj(), &menu, position);
+                }
                 None => {}
             }
-        }
-
-        fn copy_menu(&self, chunk: DiffChunk) -> gtk::Menu {
-            let menu = gtk::Menu::new();
-            let entries =
-                [(tr("Copy _up"), ChunkAction::CopyUp), (tr("Copy _down"), ChunkAction::CopyDown)];
-            for (label, action) in entries {
-                let item = gtk::MenuItem::with_mnemonic(&label);
-                let weak = self.obj().downgrade();
-                item.connect_activate(move |_| {
-                    if let Some(obj) = weak.upgrade() {
-                        obj.imp().run_action(action, &chunk);
-                    }
-                });
-                menu.append(&item);
-            }
-            menu.show_all();
-            menu
         }
 
         /// The changes between two positions in the buffer.
@@ -325,77 +272,62 @@ mod imp {
             chunks[start..end.max(start)].to_vec()
         }
 
-        fn draw_chunks(
-            &self,
-            context: &Context,
-            view: &MeldSourceView,
-        ) -> Result<(), cairo::Error> {
+        fn draw_chunks(&self, snapshot: &gtk::Snapshot, view: &MeldSourceView) {
             let obj = self.obj();
-            let (width, height) = (obj.allocated_width(), obj.allocated_height());
-            let style = obj.style_context();
-            gtk::render_background(&style, context, 0.0, 0.0, width.into(), height.into());
-            context.save()?;
-            context.set_line_width(1.0);
+            let (width, height) = (obj.width() as f32, obj.height());
 
             // Follow the view's position, which has for example messages above it.
             let view_y = view.visible_rect().y();
-            let offset = view.translate_coordinates(&*obj, 0, 0).map_or(0, |(_, y)| y) - view_y;
-            context.translate(0.0, offset.into());
+            let origin = view.compute_point(&*obj, &graphene::Point::zero());
+            let offset = origin.map_or(0.0, |p| p.y().round()) - view_y as f32;
+            snapshot.save();
+            snapshot.translate(&graphene::Point::new(0.0, offset));
 
-            let button_x = 1.0;
-            let button_width = f64::from(width - 2);
+            let text = obj.color();
             let mut buttons = Vec::new();
             for chunk in self.chunks_in_range(view, view_y, view_y + height) {
-                let y = view.y_for_line_num(chunk.start_a as i32);
-                let rect_height = (view.y_for_line_num(chunk.end_a as i32) - y - 1).max(0);
-                // Wider than the gutter, so that no vertical lines are visible.
-                let (rect_y, rect_height) = (f64::from(y) + 0.5, f64::from(rect_height));
-                context.rectangle(-0.5, rect_y, f64::from(width) + 1.0, rect_height);
-                {
-                    let colours = self.colours.borrow();
-                    let tag = chunk.tag.as_str();
-                    if chunk.start_a != chunk.end_a {
-                        set_source(context, colours.0.get(tag));
-                        context.fill_preserve()?;
-                        if view.is_current_chunk(&chunk) {
-                            set_source(context, colours.0.get("current-chunk-highlight"));
-                            context.fill_preserve()?;
-                        }
-                    }
-                    set_source(context, colours.1.get(tag));
-                    context.stroke()?;
-                }
+                let y0 = view.y_for_line_num(chunk.start_a as i32);
+                let y1 = view.y_for_line_num(chunk.end_a as i32);
+                let colours = self.colours.borrow();
+                let tag = chunk.tag.as_str();
+                let highlight = colours.0.get("current-chunk-highlight");
+                let highlight = highlight.filter(|_| view.is_current_chunk(&chunk));
+                let fills = [colours.0.get(tag), highlight];
+                draw_change(snapshot, (0.0, width), (y0, y1), &fills, colours.1.get(tag));
 
                 let Some(action) = self.classify(&chunk) else { continue };
-                let Some(buffer) = view.buffer() else { continue };
-                let (y, line_height) = view.line_yrange(&buffer.iter_at_line(chunk.start_a as i32));
-                let (button_y, button_height) = (f64::from(y + 1), f64::from(line_height - 2));
-                let style = button_style();
-                if Some(chunk) == self.pointer_chunk.get() {
-                    style.set_state(StateFlags::PRELIGHT);
+                let place = view.buffer().start_of_line(chunk.start_a as i32);
+                let (y, line_height) = view.line_yrange(&place);
+                let (x, y, w, h) = (1.0, y as f32 + 1.0, width - 2.0, line_height as f32 - 2.0);
+                let alpha = match Some(chunk) {
+                    c if c == self.pointer_chunk.get() && c == self.pressed_chunk.get() => 0.25,
+                    c if c == self.pointer_chunk.get() => 0.12,
+                    _ => 0.0,
+                };
+                if alpha > 0.0 {
+                    let area = graphene::Rect::new(x, y, w, h);
+                    snapshot.push_rounded_clip(&gsk::RoundedRect::from_rect(area, BUTTON_RADIUS));
+                    let colour = RGBA::new(text.red(), text.green(), text.blue(), alpha);
+                    snapshot.append_color(&colour, &area);
+                    snapshot.pop();
                 }
-                let (x, y, w, h) = (button_x, button_y, button_width, button_height);
-                gtk::render_background(&style, context, x, y, w, h);
-                gtk::render_frame(&style, context, x, y, w, h);
-                let top = button_y + f64::from(offset);
-                buttons.push(Button { x: (x, x + w), y: (top, top + h), chunk });
-                if let Some(icon) = self.icon(action) {
-                    let icon_x = x + ((w - f64::from(icon.width())) / 2.0).floor();
-                    let icon_y = y + ((h - f64::from(icon.height())) / 2.0).floor();
-                    gtk::render_icon(&style, context, icon, icon_x, icon_y);
-                }
+                buttons.push(Button { x: (x, x + w), y: (y + offset, y + offset + h), chunk });
+                let size = ICON_SIZE as f32;
+                let place = (x + ((w - size) / 2.0).floor(), y + ((h - size) / 2.0).floor());
+                snapshot.save();
+                snapshot.translate(&graphene::Point::new(place.0, place.1));
+                self.icon(action).snapshot(snapshot, size.into(), size.into());
+                snapshot.restore();
             }
             self.buttons.replace(buttons);
-            context.restore()
+            snapshot.restore();
         }
 
         /// What the button of a change does, if it has one.
         fn classify(&self, chunk: &DiffChunk) -> Option<ActionMode> {
-            let is_editable = |view: &RefCell<Option<MeldSourceView>>| {
-                view.borrow().as_ref().is_some_and(|v| v.is_editable())
-            };
-            let source_editable = is_editable(&self.source_view);
-            let target_editable = is_editable(&self.target_view);
+            let views = self.views.get()?;
+            let source_editable = views.source.is_editable();
+            let target_editable = views.target.is_editable();
             if !source_editable && !target_editable {
                 return None;
             }
@@ -421,11 +353,32 @@ mod imp {
 
 glib::wrapper! {
     pub struct ActionGutter(ObjectSubclass<imp::ActionGutter>)
-        @extends gtk::DrawingArea, gtk::Widget,
-        @implements gtk::Buildable;
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
 impl ActionGutter {
+    /// The buttons for copying from one view to another.  They point in the given direction.
+    pub fn new(
+        source: &MeldSourceView,
+        target: &MeldSourceView,
+        icon_direction: TextDirection,
+    ) -> Self {
+        let gutter: Self = glib::Object::new();
+        for view in [source, target] {
+            let weak = gutter.downgrade();
+            view.connect_editable_notify(move |_| {
+                if let Some(gutter) = weak.upgrade() {
+                    gutter.queue_draw();
+                }
+            });
+        }
+        let views = imp::Views { source: source.clone(), target: target.clone(), icon_direction };
+        // The cell of a new object is empty.
+        let _ = gutter.imp().views.set(views);
+        gutter
+    }
+
     pub fn set_action_mode(&self, mode: ActionMode) {
         if self.imp().mode.replace(mode) != mode {
             self.queue_draw();
@@ -436,6 +389,7 @@ impl ActionGutter {
     pub fn set_chunks(&self, chunks: Vec<DiffChunk>) {
         self.imp().chunks.replace(chunks);
         self.imp().pointer_chunk.set(None);
+        self.queue_draw();
     }
 
     /// Set what is called when a button is used.

@@ -19,16 +19,15 @@
 
 //! The bar to search and replace text; a port of `meld/ui/findbar.py`.
 
-use crate::template::{self, child, TemplateCallbacks};
-use glib::subclass::{InitializingObject, Signal};
+use crate::misc::guard;
 use glib::Properties;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, CompositeTemplate};
-use sourceview4::prelude::*;
-use sourceview4::{SearchContext, SearchSettings};
+use gtk::{gdk, glib, Orientation};
+use oxymeld_core::i18n::tr;
+use sourceview5::prelude::*;
+use sourceview5::{SearchContext, SearchSettings};
 use std::cell::{Cell, RefCell};
-use std::sync::OnceLock;
 
 thread_local!(
     /// The last text that was searched for in any comparison
@@ -38,21 +37,39 @@ thread_local!(
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate, Properties)]
+    #[derive(Properties)]
     #[properties(wrapper_type = super::FindBar)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/findbar.ui")]
     pub struct FindBar {
-        #[template_child]
-        pub find_entry: TemplateChild<gtk::SearchEntry>,
-        #[template_child]
-        pub replace_entry: TemplateChild<gtk::Entry>,
-        #[template_child]
-        wrap_box: TemplateChild<gtk::Box>,
+        pub find_entry: gtk::SearchEntry,
+        pub replace_entry: gtk::Entry,
+        wrap_box: gtk::Box,
         #[property(get, set)]
         replace_mode: Cell<bool>,
         settings: SearchSettings,
         view: RefCell<Option<gtk::TextView>>,
         context: RefCell<Option<SearchContext>>,
+    }
+
+    impl Default for FindBar {
+        fn default() -> Self {
+            FindBar {
+                find_entry: gtk::SearchEntry::builder()
+                    .placeholder_text(tr("Find"))
+                    .width_chars(32)
+                    .build(),
+                replace_entry: gtk::Entry::builder()
+                    .placeholder_text(tr("Replace"))
+                    .width_chars(32)
+                    .primary_icon_name("edit-find-replace-symbolic")
+                    .primary_icon_activatable(false)
+                    .build(),
+                wrap_box: gtk::Box::builder().spacing(6).visible(false).build(),
+                replace_mode: Cell::default(),
+                settings: SearchSettings::new(),
+                view: RefCell::default(),
+                context: RefCell::default(),
+            }
+        }
     }
 
     #[glib::object_subclass]
@@ -62,70 +79,141 @@ mod imp {
         type ParentType = gtk::Grid;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             class.set_css_name("meld-find-bar");
-            template::bind::<Self>(class);
-            let names =
-                ["match_case", "whole_word", "regex", "replace_all_button", "replace_button"];
-            template::bind_children::<Self>(class, names.map(String::from));
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
         }
     }
 
     #[glib::derived_properties]
     impl ObjectImpl for FindBar {
-        fn signals() -> &'static [Signal] {
-            static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
-            SIGNALS.get_or_init(|| {
-                // Bound to keys in the style sheet
-                vec![Signal::builder("activate-secondary")
-                    .run_first()
-                    .action()
-                    .class_handler(|_, args| {
-                        let bar = args[0].get::<super::FindBar>().ok()?;
-                        template::guard(|| bar.imp().find_text(1, true));
-                        None
-                    })
-                    .build()]
-            })
-        }
-
         fn constructed(&self) {
             self.parent_constructed();
             let obj = self.obj();
-            for (button, property) in [
-                ("match_case", "case-sensitive"),
-                ("whole_word", "at-word-boundaries"),
-                ("regex", "regex-enabled"),
+            obj.set_column_spacing(6);
+            let connect = |button: &gtk::Button, f: fn(&Self)| {
+                let weak = obj.downgrade();
+                button.connect_clicked(move |_| {
+                    if let Some(obj) = weak.upgrade() {
+                        guard(|| f(obj.imp()));
+                    }
+                });
+            };
+            let icon_button = |icon: &str, tooltip: &str, f: fn(&Self)| {
+                let button = gtk::Button::from_icon_name(icon);
+                button.set_tooltip_text(Some(tooltip));
+                connect(&button, f);
+                button
+            };
+            let text_button = |label: &str, f: fn(&Self)| {
+                let button = gtk::Button::with_mnemonic(label);
+                button.set_focus_on_click(false);
+                connect(&button, f);
+                button
+            };
+
+            let steps = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+            steps.append(&icon_button("go-up-symbolic", &tr("Previous Result"), |bar| {
+                bar.find_text(1, true);
+            }));
+            steps.append(&icon_button("go-down-symbolic", &tr("Next Result"), |bar| {
+                bar.find_text(1, false);
+            }));
+            let tooltip = tr("Switch between Find and Find-and-Replace");
+            let toggle = icon_button("edit-find-replace-symbolic", &tooltip, |bar| {
+                bar.obj().set_replace_mode(!bar.replace_mode.get());
+            });
+            let options = gtk::Box::new(Orientation::Horizontal, 6);
+            for (label, property) in [
+                (tr("_Match case"), "case-sensitive"),
+                (tr("Who_le word"), "at-word-boundaries"),
+                (tr("Regular e_xpression"), "regex-enabled"),
             ] {
-                let button: gtk::ToggleButton = child(&*obj, button);
+                let button = gtk::CheckButton::with_mnemonic(&label);
+                button.set_focus_on_click(false);
                 button.bind_property("active", &self.settings, property).build();
+                options.append(&button);
             }
+            self.wrap_box.append(&gtk::Image::from_icon_name("view-wrapped-symbolic"));
+            self.wrap_box.append(&gtk::Label::new(Some(&tr("Wrapped"))));
+            let replace = text_button(&tr("_Replace"), Self::replace);
+            let replace_all = text_button(&tr("Replace _All"), Self::replace_all);
+            obj.attach(&self.find_entry, 0, 0, 1, 1);
+            obj.attach(&steps, 1, 0, 1, 1);
+            obj.attach(&toggle, 2, 0, 1, 1);
+            obj.attach(&options, 3, 0, 1, 1);
+            obj.attach(&self.wrap_box, 4, 0, 1, 1);
+            obj.attach(&self.replace_entry, 0, 1, 1, 1);
+            obj.attach(&replace, 1, 1, 1, 1);
+            obj.attach(&replace_all, 2, 1, 1, 1);
+
             self.find_entry.bind_property("text", &self.settings, "search-text").build();
             self.settings.set_wrap_around(true);
-
-            let widgets = ["replace_all_button", "replace_button"].map(|n| child(&*obj, n));
-            for widget in widgets.iter().chain([self.replace_entry.upcast_ref()]) {
-                obj.bind_property::<gtk::Widget>("replace-mode", widget, "visible").build();
+            let replace_widgets: [&gtk::Widget; 3] =
+                [self.replace_entry.upcast_ref(), replace.upcast_ref(), replace_all.upcast_ref()];
+            for widget in replace_widgets {
+                obj.bind_property("replace-mode", widget, "visible").sync_create().build();
             }
             obj.bind_property("replace-mode", &*obj, "row-spacing")
                 .transform_to(|_, replace: bool| Some(if replace { 6 } else { 0 }))
                 .build();
+            self.connect_entries();
         }
     }
 
     impl WidgetImpl for FindBar {}
-    impl ContainerImpl for FindBar {}
-    crate::subclassable!(FindBar: gtk::Grid);
+    impl GridImpl for FindBar {}
 
     impl FindBar {
+        fn connect_entries(&self) {
+            let obj = self.obj();
+            let with_bar = |f: fn(&Self)| {
+                let weak = obj.downgrade();
+                move || {
+                    if let Some(obj) = weak.upgrade() {
+                        guard(|| f(obj.imp()));
+                    }
+                }
+            };
+            let next = with_bar(|bar| {
+                bar.find_text(1, false);
+            });
+            self.find_entry.connect_activate(move |_| next());
+            let changed = with_bar(|bar| {
+                LAST_SEARCH.set(Some(bar.find_entry.text().into()));
+                bar.find_text(0, false);
+            });
+            self.find_entry.connect_search_changed(move |_| changed());
+            let close = with_bar(Self::close);
+            self.find_entry.connect_stop_search(move |_| close());
+            let replace = with_bar(Self::replace);
+            self.replace_entry.connect_activate(move |_| replace());
+
+            // Shift+Return searches backwards.
+            let keys = gtk::EventControllerKey::new();
+            keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+            let previous = with_bar(|bar| {
+                bar.find_text(1, true);
+            });
+            keys.connect_key_pressed(move |_, key, _, state| {
+                let modifiers = state & gtk::accelerator_get_default_mod_mask();
+                let is_return = matches!(key, gdk::Key::Return | gdk::Key::KP_Enter);
+                if !is_return || modifiers != gdk::ModifierType::SHIFT_MASK {
+                    return glib::Propagation::Proceed;
+                }
+                previous();
+                glib::Propagation::Stop
+            });
+            obj.add_controller(keys);
+        }
+
         pub fn close(&self) {
+            // Otherwise GTK would look for another widget, and find one in the header bar.
+            let has_focus = self.obj().focus_child().is_some();
+            if let Some(view) = self.view.borrow().clone().filter(|_| has_focus) {
+                view.grab_focus();
+            }
             self.set_text_view(None);
             self.wrap_box.set_visible(false);
-            self.obj().hide();
+            self.obj().set_visible(false);
         }
 
         pub fn set_text_view(&self, view: Option<&gtk::TextView>) {
@@ -135,7 +223,7 @@ mod imp {
                 return;
             }
             self.view.replace(view.cloned());
-            let buffer = view.and_then(|v| v.buffer()).and_downcast::<sourceview4::Buffer>();
+            let buffer = view.map(|v| v.buffer()).and_downcast::<sourceview5::Buffer>();
             let context = buffer.map(|b| SearchContext::new(&b, Some(&self.settings)));
             if let Some(context) = &context {
                 context.set_highlight(true);
@@ -152,11 +240,10 @@ mod imp {
         fn update_match_state(&self, context: &SearchContext) {
             // A count of -1 means that the search is still running.
             let has_text = self.settings.search_text().is_some_and(|t| !t.is_empty());
-            let style = self.find_entry.style_context();
             if has_text && context.occurrences_count() == 0 {
-                style.add_class("error");
+                self.find_entry.add_css_class("error");
             } else {
-                style.remove_class("error");
+                self.find_entry.remove_css_class("error");
             }
         }
 
@@ -177,22 +264,20 @@ mod imp {
 
         fn target(&self) -> Option<(gtk::TextView, gtk::TextBuffer, SearchContext)> {
             let view = self.view.borrow().clone()?;
-            let buffer = view.buffer()?;
+            let buffer = view.buffer();
             let context = self.context.borrow().clone()?;
             Some((view, buffer, context))
         }
 
         fn scroll_to_cursor(view: &gtk::TextView, buffer: &gtk::TextBuffer) {
-            if let Some(cursor) = buffer.get_insert() {
-                view.scroll_to_mark(&cursor, 0.25, true, 0.5, 0.5);
-            }
+            view.scroll_to_mark(&buffer.get_insert(), 0.25, true, 0.5, 0.5);
         }
 
         /// Select the next match that starts `start_offset` characters after the cursor, or the
         /// one before it.  Returns whether there is one.
         pub fn find_text(&self, start_offset: i32, backwards: bool) -> bool {
             let Some((view, buffer, context)) = self.target() else { return false };
-            let Some(cursor) = buffer.get_insert() else { return false };
+            let cursor = buffer.get_insert();
             let mut place = buffer.iter_at_mark(&cursor);
             self.wrap_box.set_visible(false);
             let found = if backwards {
@@ -207,9 +292,7 @@ mod imp {
             };
             self.wrap_box.set_visible(has_wrapped);
             buffer.place_cursor(&start);
-            if let Some(bound) = buffer.selection_bound() {
-                buffer.move_mark(&bound, &end);
-            }
+            buffer.move_mark(&buffer.selection_bound(), &end);
             Self::scroll_to_cursor(&view, &buffer);
             true
         }
@@ -231,50 +314,30 @@ mod imp {
 
         fn replace_all(&self) {
             let Some((view, buffer, context)) = self.target() else { return };
-            let Some(cursor) = buffer.get_insert() else { return };
-            let saved = buffer.create_mark(None, &buffer.iter_at_mark(&cursor), true);
+            let cursor = buffer.iter_at_mark(&buffer.get_insert());
+            let saved = buffer.create_mark(None, &cursor, true);
             if let Err(error) = context.replace_all(&self.replace_entry.text()) {
                 glib::g_warning!("oxymeld", "Cannot replace: {error}");
             }
-            if let Some(saved) = saved.filter(|m| !m.is_deleted()) {
+            if !saved.is_deleted() {
                 buffer.place_cursor(&buffer.iter_at_mark(&saved));
                 buffer.delete_mark(&saved);
                 Self::scroll_to_cursor(&view, &buffer);
             }
         }
     }
-
-    impl TemplateCallbacks for FindBar {
-        fn callback(&self, handler: &str, _: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_find_next_button_clicked" => drop(self.find_text(1, false)),
-                "on_find_previous_button_clicked" => drop(self.find_text(1, true)),
-                "on_replace_button_clicked" => self.replace(),
-                "on_replace_all_button_clicked" => self.replace_all(),
-                "on_toggle_replace_button_clicked" => {
-                    self.obj().set_replace_mode(!self.replace_mode.get());
-                }
-                "on_find_entry_changed" => {
-                    LAST_SEARCH.set(Some(self.find_entry.text().into()));
-                    self.find_text(0, false);
-                }
-                "on_stop_search" => self.close(),
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
 }
 
 glib::wrapper! {
     pub struct FindBar(ObjectSubclass<imp::FindBar>)
-        @extends gtk::Grid, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable, gtk::Orientable;
+        @extends gtk::Grid, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
 }
 
 impl Default for FindBar {
+    /// A bar that is hidden until a search is started.
     fn default() -> Self {
-        glib::Object::new()
+        glib::Object::builder().property("visible", false).build()
     }
 }
 
@@ -291,7 +354,7 @@ impl FindBar {
         self.set_replace_mode(replace);
         self.set_text_view(view);
         self.imp().set_last_search(text);
-        self.show();
+        self.set_visible(true);
         self.imp().find_entry.grab_focus();
     }
 

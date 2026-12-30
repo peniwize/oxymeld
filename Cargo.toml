@@ -6,7 +6,7 @@ members = ["crates/oxymeld-core", "crates/pyre", "crates/oxymeld-vc", "crates/ox
 version = "1.0.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
-rust-version = "1.91"
+rust-version = "1.92"
 repository = "https://github.com/peniwize/oxymeld"
 
 # Fast edit/test cycle: optimised dependencies are built once, with no debuginfo.

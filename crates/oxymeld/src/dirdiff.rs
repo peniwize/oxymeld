@@ -224,7 +224,6 @@ mod imp {
         type Interfaces = (MeldDoc,);
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             class.set_css_name("meld-folder-diff");
             MeldFileButton::ensure_type();
             MsgAreaController::ensure_type();
@@ -259,7 +258,6 @@ mod imp {
     }
 
     impl WidgetImpl for DirDiff {}
-    impl ContainerImpl for DirDiff {}
     impl BoxImpl for DirDiff {}
 
     impl DocImpl for DirDiff {
@@ -649,7 +647,7 @@ fn create_columns(view: &gtk::TreeView, pane: usize) -> Columns {
 
 glib::wrapper! {
     pub struct DirDiff(ObjectSubclass<imp::DirDiff>)
-        @extends gtk::Box, gtk::Container, gtk::Widget,
+        @extends gtk::Box, gtk::Widget,
         @implements MeldDoc, gtk::Buildable, gtk::Orientable;
 }
 

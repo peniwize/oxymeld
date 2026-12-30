@@ -18,10 +18,10 @@
 
 //! Keyboard shortcuts of actions; a port of `meld/accelerators.py`.
 
+use crate::platform::accelerator;
 use gtk::prelude::*;
 
 const ACCELERATORS: &[(&str, &[&str])] = &[
-    // Those of next-change and previous-change are overridden in the style sheet.
     ("app.quit", &["<Primary>Q"]),
     ("app.help", &["F1"]),
     ("app.preferences", &["<Primary>comma"]),
@@ -36,35 +36,32 @@ const ACCELERATORS: &[(&str, &[&str])] = &[
     ("view.previous-change", &["<Alt>Up", "<Alt>KP_Up", "<Primary>E"]),
     ("view.previous-pane", &["<Alt>Page_Up"]),
     ("view.redo", &["<Primary><Shift>Z"]),
-    ("view.refresh", &["<control>R", "F5"]),
+    ("view.refresh", &["<Primary>R", "F5"]),
     ("view.save", &["<Primary>S"]),
     ("view.save-all", &["<Primary><Shift>L"]),
     ("view.save-as", &["<Primary><Shift>S"]),
     ("view.undo", &["<Primary>Z"]),
     ("win.close", &["<Primary>W"]),
     ("win.gear-menu", &["F10"]),
+    ("win.filter-menu", &["F8"]),
     ("win.fullscreen", &["F11"]),
     ("win.new-tab", &["<Primary>N"]),
+    ("win.show-help-overlay", &["<Primary>question"]),
     ("win.stop", &["Escape"]),
-    ("view.vc-filter", &["F8"]),
-    ("view.folder-filter", &["F8"]),
-    ("view.text-filter", &["F8"]),
     ("view.file-previous-conflict", &["<Primary>J"]),
     ("view.file-next-conflict", &["<Primary>K"]),
     ("view.file-push-left", &["<Alt>Left"]),
     ("view.file-push-right", &["<Alt>Right"]),
-    ("view.file-pull-left", &["<Alt><shift>Right"]),
-    ("view.file-pull-right", &["<Alt><shift>Left"]),
+    ("view.file-pull-left", &["<Alt><Shift>Right"]),
+    ("view.file-pull-right", &["<Alt><Shift>Left"]),
     ("view.file-copy-left-up", &["<Alt>bracketleft"]),
     ("view.file-copy-right-up", &["<Alt>bracketright"]),
     ("view.file-copy-left-down", &["<Alt>semicolon"]),
     ("view.file-copy-right-down", &["<Alt>quoteright"]),
     ("view.file-delete", &["<Alt>Delete", "<Alt>KP_Delete"]),
     ("view.show-overview-map", &["F9"]),
-    ("view.folder-compare", &["Return"]),
     ("view.folder-copy-left", &["<Alt>Left"]),
     ("view.folder-copy-right", &["<Alt>Right"]),
-    ("view.folder-delete", &["Delete"]),
     ("view.vc-commit", &["<Primary>M"]),
     ("view.vc-console-visible", &["F9"]),
     ("view.swap-2-panes", &["<Alt>backslash"]),
@@ -72,6 +69,8 @@ const ACCELERATORS: &[(&str, &[&str])] = &[
 
 pub fn register_accels(app: &impl IsA<gtk::Application>) {
     for (action, accels) in ACCELERATORS {
-        app.set_accels_for_action(action, accels);
+        let accels: Vec<String> = accels.iter().map(|a| accelerator(a)).collect();
+        let accels: Vec<&str> = accels.iter().map(|a| &a[..]).collect();
+        app.set_accels_for_action(action, &accels);
     }
 }

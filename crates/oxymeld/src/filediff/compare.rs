@@ -22,13 +22,13 @@
 use super::edit::Texts;
 use super::{FileComparisonMode, FileDiff, MSG_SAME, MSG_SLOW_HIGHLIGHT};
 use crate::buffer::{BufferAction, MeldBuffer};
-use crate::misc::error_dialog;
+use crate::misc::{error_dialog, guard};
 use crate::sourceview::language_from_file;
-use crate::template::guard;
+use crate::ui::msgarea::Message;
 use glib::markup_escape_text;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{glib, ResponseType, TextIter, TextMark, TextTag};
+use gtk::{glib, TextIter, TextMark, TextTag};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::line::LineKey;
 use oxymeld_core::matchers::diffutil::MergedChunk;
@@ -38,8 +38,8 @@ use oxymeld_core::matchers::myers::{DiffChunk, Tag};
 use oxymeld_core::misc::all_same;
 use oxymeld_core::task::{pause, Step};
 use pyre::Regex;
-use sourceview4::prelude::*;
-use sourceview4::NewlineType;
+use sourceview5::prelude::*;
+use sourceview5::NewlineType;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
@@ -153,7 +153,7 @@ impl FileDiff {
         let delete = buffer.connect_delete_range(move |buffer, start, end| {
             Self::upgrade_then(&weak, |obj| {
                 let Some(meld_buffer) = buffer.downcast_ref() else { return };
-                let text = buffer.text(start, end, false).unwrap_or_default();
+                let text = buffer.text(start, end, false);
                 obj.imp().lines_removed.set(end.line() - start.line());
                 let action = BufferAction::deletion(meld_buffer, pane, start.offset(), &text);
                 obj.undo_sequence().add_action(action);
@@ -267,7 +267,7 @@ impl FileDiff {
             Self::diff_files(weak.clone(), false).await;
             Self::upgrade_then(&weak, |obj| {
                 let view = obj.view(usize::from(obj.num_panes() > 1));
-                let window_is_shown = view.toplevel().is_some_and(|w| w.is_mapped());
+                let window_is_shown = view.root().is_some_and(|w| w.is_mapped());
                 if window_is_shown && !view.is_mapped() {
                     // The original also takes the focus from another tab, and what the user types
                     // there then goes to this one.
@@ -390,18 +390,12 @@ impl FileDiff {
     pub(super) fn on_diffs_changed(&self, changes: ChunkChanges) {
         {
             let differ = self.imp().differ.borrow();
-            for pane in self.panes() {
-                self.widgets().chunkmap[pane].set_chunks(differ.single_changes(pane).collect());
+            for (gutter, (from, to, _)) in self.widgets().actiongutter.iter().zip(super::GUTTERS) {
+                gutter.set_chunks(differ.pair_changes(from, to).collect());
             }
-            for gutter in &self.widgets().actiongutter {
-                let find = |view: Option<crate::sourceview::MeldSourceView>| {
-                    self.widgets().textview.iter().position(|v| Some(v) == view.as_ref())
-                };
-                let panes = (find(gutter.source_view()), find(gutter.target_view()));
-                if let (Some(from), Some(to)) = panes {
-                    gutter.set_chunks(differ.pair_changes(from, to).collect());
-                }
-            }
+        }
+        for map in &self.widgets().chunkmap {
+            map.redraw();
         }
 
         // The parts of a change that are replaced, with the pane beside the middle one.
@@ -412,7 +406,7 @@ impl FileDiff {
                 .filter_map(|(pane, chunk)| Some((pane, chunk?)))
         };
         let tags: [Option<TextTag>; 3] =
-            std::array::from_fn(|p| self.buffer(p).tag_table().and_then(|t| t.lookup("inline")));
+            std::array::from_fn(|p| self.buffer(p).tag_table().lookup("inline"));
 
         let mut removed: Vec<_> = changes.removed.into_iter().collect();
         removed.sort_by_key(merged_chunk_order);
@@ -469,15 +463,15 @@ impl FileDiff {
         }
         let texts = sides.each_ref().map(|(_, buffer, start, end)| {
             // The whole text, because line ends are compared as well.
-            buffer.text(start, end, false).map(String::from).unwrap_or_default()
+            String::from(buffer.text(start, end, false))
         });
         let part = |i: usize| {
             let (pane, buffer, start, end) = &sides[i];
-            let start = buffer.create_mark(None, start, true)?;
-            let end = buffer.create_mark(None, end, true)?;
-            Some(InlinePart { pane: *pane, start, end, text: LineKey::new(&texts[i]) })
+            let start = buffer.create_mark(None, start, true);
+            let end = buffer.create_mark(None, end, true);
+            InlinePart { pane: *pane, start, end, text: LineKey::new(&texts[i]) }
         };
-        let (Some(first), Some(second)) = (part(0), part(1)) else { return true };
+        let (first, second) = (part(0), part(1));
         let weak = self.downgrade();
         let apply = move |matches: &[DiffChunk]| {
             Self::upgrade_then(&weak, |obj| {
@@ -510,7 +504,7 @@ impl FileDiff {
             return;
         }
         for (part, (buffer, start, end)) in parts.iter().zip(&sides) {
-            let text = buffer.text(start, end, false).unwrap_or_default();
+            let text = buffer.text(start, end, false);
             if LineKey::new(&text) != part.text {
                 return;
             }
@@ -549,20 +543,22 @@ impl FileDiff {
         }
     }
 
-    /// Connect the buttons of a message that is shown in all panes: hide it, or do something.
-    pub(super) fn connect_message(&self, message: &gtk::InfoBar, accept: impl Fn(&Self) + 'static) {
+    /// Add a button to a message that is shown in all panes: it hides them and does something.
+    pub(super) fn add_common_button(
+        &self,
+        message: &Message,
+        label: &str,
+        f: impl Fn(&Self) + 'static,
+    ) {
         let weak = self.downgrade();
-        message.connect_response(move |_, response| {
+        message.add_button(label, move || {
             Self::upgrade_then(&weak, |obj| {
                 for area in &obj.widgets().msgarea_mgr {
                     area.clear();
                 }
-                if response == ResponseType::Ok {
-                    accept(obj);
-                }
+                f(obj);
             });
         });
-        message.show_all();
     }
 
     fn prompt_long_highlighting(&self) {
@@ -575,11 +571,10 @@ impl FileDiff {
                 None,
             );
             area.set_msg_id(MSG_SLOW_HIGHLIGHT);
-            message.add_button(&tr("Hi_de"), ResponseType::Close);
+            self.add_common_button(&message, &tr("Hi_de"), |_| {});
             // Only one button can have the key.
             let label = if pane == 0 { tr("_Keep highlighting") } else { tr("Keep highlighting") };
-            message.add_button(&label, ResponseType::Ok);
-            self.connect_message(&message, |obj| {
+            self.add_common_button(&message, &label, |obj| {
                 obj.imp().force_highlight.set(true);
                 obj.refresh_comparison();
             });
@@ -619,10 +614,8 @@ impl FileDiff {
         }
         let has_filters = self.imp().text_filters.borrow().iter().any(|f| f.active);
         let buffers: Vec<_> = self.panes().map(|p| self.buffer(p)).collect();
-        let newlines: Vec<_> = buffers
-            .iter()
-            .map(|b| sourceview4::prelude::FileExt::newline_type(&b.data().sourcefile()))
-            .collect();
+        let newlines: Vec<_> =
+            buffers.iter().map(|b| b.data().sourcefile().newline_type()).collect();
         let (mut primary, mut secondary) = (tr("Files are identical"), None);
         if has_filters {
             secondary = Some(tr("Text filters are being used, and may \
@@ -646,14 +639,13 @@ impl FileDiff {
             area.set_msg_id(MSG_SAME);
             // Only one button can have the key.
             let label = if pane == 0 { tr("Hi_de") } else { tr("Hide") };
-            message.add_button(&label, ResponseType::Close);
+            self.add_common_button(&message, &label, |_| {});
             if has_filters {
-                message.add_button(&tr("Show without filters"), ResponseType::Ok);
+                self.add_common_button(&message, &tr("Show without filters"), |obj| {
+                    obj.imp().text_filters.borrow_mut().clear();
+                    obj.refresh_comparison();
+                });
             }
-            self.connect_message(&message, |obj| {
-                obj.imp().text_filters.borrow_mut().clear();
-                obj.refresh_comparison();
-            });
         }
     }
 }

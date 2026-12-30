@@ -20,7 +20,7 @@
 //! The `oxymeld` command; a port of `bin/meld`.
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
+use gtk::{gio, glib, gsk};
 use oxymeld::{app::MeldApp, conf, platform, settings, style, vcview};
 use std::process::ExitCode;
 
@@ -31,7 +31,7 @@ fn main() -> ExitCode {
     std::env::remove_var("GIT_WORK_TREE");
     oxymeld_core::i18n::init(conf::locale_dir());
     set_up_logging();
-    if gtk::init().is_err() {
+    if adw::init().is_err() {
         eprintln!("Oxymeld requires a display");
         return ExitCode::FAILURE;
     }
@@ -79,14 +79,14 @@ fn take_screenshot_if_wanted() {
     glib::timeout_add_local_once(timeout, move || {
         let app = gio::Application::default().and_downcast::<gtk::Application>();
         let Some(window) = app.and_then(|a| a.windows().into_iter().next()) else { return };
-        let (width, height) = (window.allocated_width(), window.allocated_height());
-        let saved = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, width, height)
-            .ok()
-            .and_then(|surface| {
-                window.draw(&gtk::cairo::Context::new(&surface).ok()?);
-                gtk::gdk::pixbuf_get_from_surface(&surface, 0, 0, width, height)
-            })
-            .is_some_and(|pixbuf| pixbuf.savev(&path, "png", &[]).is_ok());
+        let picture = gtk::WidgetPaintable::new(Some(&window));
+        let snapshot = gtk::Snapshot::new();
+        let size = (picture.intrinsic_width(), picture.intrinsic_height());
+        picture.snapshot(&snapshot, size.0.into(), size.1.into());
+        let saved = snapshot.to_node().zip(window.renderer()).is_some_and(|(node, renderer)| {
+            let renderer: gsk::Renderer = renderer;
+            renderer.render_texture(node, None).save_to_png(&path).is_ok()
+        });
         if saved {
             let path = std::path::Path::new(&path).display();
             eprintln!("Screenshot saved to {path}. Exiting.");

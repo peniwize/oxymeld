@@ -23,7 +23,6 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, pango};
 use pyre::filters::{FilterEntry, FilterType};
-use sourceview4::prelude::*;
 use std::cell::{OnceCell, RefCell};
 
 mod imp {
@@ -34,7 +33,7 @@ mod imp {
     #[derive(Default)]
     pub struct MeldSettings {
         pub font: RefCell<pango::FontDescription>,
-        pub style_scheme: RefCell<Option<sourceview4::StyleScheme>>,
+        pub style_scheme: RefCell<Option<sourceview5::StyleScheme>>,
         pub file_filters: RefCell<Vec<FilterEntry>>,
         pub text_filters: RefCell<Vec<FilterEntry>>,
     }
@@ -88,7 +87,7 @@ impl MeldSettings {
     }
 
     /// The style scheme chosen by the user, if it exists.
-    pub fn style_scheme(&self) -> Option<sourceview4::StyleScheme> {
+    pub fn style_scheme(&self) -> Option<sourceview5::StyleScheme> {
         self.imp().style_scheme.borrow().clone()
     }
 
@@ -128,16 +127,23 @@ impl MeldSettings {
                 } else {
                     "monospace".into()
                 };
-                self.imp().font.replace(pango::FontDescription::from_string(&font));
+                let font = pango::FontDescription::from_string(&font);
+                style::set_editor_font(&font);
+                self.imp().font.replace(font);
                 self.emit_by_name::<()>("changed", &[&"font"]);
             }
-            "style-scheme" | "prefer-dark-theme" => {
-                let scheme = sourceview4::StyleSchemeManager::default()
-                    .and_then(|m| m.scheme(&settings.string("style-scheme")));
-                style::set_base_style_scheme(
-                    scheme.as_ref(),
-                    settings.boolean("prefer-dark-theme"),
-                );
+            "prefer-dark-theme" => {
+                let scheme = if settings.boolean(key) {
+                    adw::ColorScheme::ForceDark
+                } else {
+                    adw::ColorScheme::Default
+                };
+                // This reports a change if there is one, see `create_settings`.
+                adw::StyleManager::default().set_color_scheme(scheme);
+            }
+            "style-scheme" => {
+                let scheme = style::find_scheme(&settings.string(key));
+                style::set_base_style_scheme(scheme.as_ref());
                 self.imp().style_scheme.replace(scheme);
                 self.emit_by_name::<()>("changed", &[&"style-scheme"]);
             }
@@ -215,16 +221,32 @@ pub fn create_settings() -> Result<(), String> {
         .and_then(|s| s.lookup("org.gnome.desktop.interface", false))
         .map(|s| gio::Settings::new_full(&s, None::<&gio::SettingsBackend>, None));
     let meld: MeldSettings = glib::Object::new();
-    for key in ["filename-filters", "text-filters", "use-system-font", "style-scheme"] {
+    let keys = [
+        "filename-filters",
+        "text-filters",
+        "use-system-font",
+        "prefer-dark-theme",
+        "style-scheme",
+    ];
+    for key in keys {
         meld.update(&settings, interface.as_ref(), key);
     }
-    settings.connect_changed(None, |settings, key| {
+    let update = |settings: &gio::Settings, key: &str| {
         GLOBAL.with(|g| {
             if let Some(g) = g.get() {
                 g.meld.update(settings, g.interface.as_ref(), key);
             }
         });
-    });
+    };
+    settings.connect_changed(None, update);
+    let own = settings.clone();
+    adw::StyleManager::default().connect_dark_notify(move |_| update(&own, "style-scheme"));
+    if let Some(interface) = &interface {
+        let own = settings.clone();
+        interface.connect_changed(Some("monospace-font-name"), move |_, _| {
+            update(&own, "use-system-font");
+        });
+    }
     GLOBAL
         .with(|g| g.set(Global { settings, interface, meld }))
         .map_err(|_| "Settings have already been created".to_owned())

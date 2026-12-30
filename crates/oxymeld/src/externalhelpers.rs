@@ -20,12 +20,10 @@
 //! Opening files with other programs; a port of `meld/externalhelpers.py`.
 
 use crate::app::{from_text, to_text};
-use crate::misc::{modal_dialog, Buttons};
+use crate::misc::{error_dialog, guard};
 use crate::settings::settings;
-use crate::template::guard;
 use crate::ui::gtkutil::show_uri;
-use gtk::gio::prelude::FileExt as _;
-use gtk::prelude::*;
+use gtk::gio::prelude::*;
 use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use pyre::repr_str;
@@ -263,7 +261,8 @@ fn launch(command: &[OsString]) -> Result<(), String> {
 }
 
 fn launch_with_default_handler(file: &gio::File) -> Result<(), glib::Error> {
-    show_uri(&file.uri())
+    show_uri(&file.uri());
+    Ok(())
 }
 
 fn open_with_custom_editor(file: &gio::File, line: i32) -> Result<(), glib::Error> {
@@ -279,14 +278,9 @@ fn open_with_custom_editor(file: &gio::File, line: i32) -> Result<(), glib::Erro
     if let Err(error) = result {
         // The original forgets to escape the text, so that some errors are not shown.
         let secondary = glib::markup_escape_text(&error);
-        show_warning(&tr("Failed to launch custom editor"), &secondary);
+        error_dialog(&tr("Failed to launch custom editor"), &secondary);
     }
     Ok(())
-}
-
-fn show_warning(primary: &str, secondary: &str) {
-    let buttons = Buttons::Standard(gtk::ButtonsType::Close);
-    modal_dialog(primary, secondary, buttons, None, gtk::MessageType::Warning);
 }
 
 fn open(file: &gio::File, info: &gio::FileInfo, line: i32) -> Result<(), glib::Error> {
@@ -309,7 +303,7 @@ fn open(file: &gio::File, info: &gio::FileInfo, line: i32) -> Result<(), glib::E
             let nick = glib::EnumValue::from_value(&value).map(|(_, v)| v.nick().to_owned());
             let text = tr("External opening of files of type {file_type} is not supported");
             let text = text.replace("{file_type}", nick.as_deref().unwrap_or("unknown"));
-            show_warning(&tr("Unsupported file type"), &text);
+            error_dialog(&tr("Unsupported file type"), &text);
             Ok(())
         }
     }

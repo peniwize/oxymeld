@@ -24,22 +24,17 @@ use crate::buffer::{BufferState, MeldBuffer};
 use crate::externalhelpers::open_files_external;
 use crate::fileio;
 use crate::iohelpers::{find_shared_parent_path, prompt_save_filename};
-use crate::melddoc::{ComparisonState, MeldDocExt};
-use crate::misc::{error_dialog, modal_dialog, Buttons};
+use crate::melddoc::{CloseResult, ComparisonState, MeldDocExt};
+use crate::misc::{ask, error_dialog, question, spawn, CANCEL};
 use crate::sourceview::custom_encoding_candidates;
-use gio::prelude::{CancellableExt, FileExt};
+use adw::prelude::*;
+use adw::ResponseAppearance;
 use glib::markup_escape_text;
-use gtk::prelude::{
-    BinExt, BoxExt, BuilderExtManual, Cast, CastNone, DialogExt, GtkWindowExt, ImageExt,
-    InfoBarExt, IsA, LabelExt, MessageDialogExt, ObjectExt, TextBufferExt, TextViewExt,
-    ToggleButtonExt, WidgetExt, WidgetExtManual,
-};
 use gtk::subclass::prelude::*;
-use gtk::{gio, glib, MessageType, ResponseType};
+use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::misc::shorten_names;
-use sourceview4::prelude::{BufferExt as _, FileExt as _, FileLoaderExt, FileSaverExt};
-use sourceview4::{Encoding, FileLoader, FileSaver, FileSaverFlags};
+use sourceview5::{Encoding, FileLoader, FileSaver, FileSaverFlags};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -47,12 +42,6 @@ use std::rc::Rc;
 pub(super) const LOAD_PROGRESS_MARK: &str = "meld-load-progress";
 /// Longer lines may make GTK hang.
 const LINE_LENGTH_LIMIT: i32 = 16 * 1024;
-
-fn set_button_icon(button: &impl IsA<gtk::Bin>, name: &str) {
-    if let Some(image) = button.child().and_downcast::<gtk::Image>() {
-        image.set_icon_name(Some(name));
-    }
-}
 
 impl FileDiff {
     // Loading
@@ -126,10 +115,16 @@ impl FileDiff {
                     }
                 });
             },
-            glib::clone!(@weak self as obj, @strong file => move |loader, result| {
-                let line_error = line_error.take();
-                obj.file_loaded(pane, &file, loader, result, line_error);
-            }),
+            glib::clone!(
+                #[weak(rename_to = obj)]
+                self,
+                #[strong]
+                file,
+                move |loader, result| {
+                    let line_error = line_error.take();
+                    obj.file_loaded(pane, &file, loader, result, line_error);
+                }
+            ),
         );
     }
 
@@ -178,11 +173,6 @@ impl FileDiff {
         match result {
             Ok(()) => buffer.data().set_state(BufferState::LoadFinished),
             Err(error) => {
-                if error.matches(glib::ConvertError::IllegalSequence) {
-                    // The loader does not end these in this case (GNOME bug 795387).
-                    buffer.end_not_undoable_action();
-                    buffer.end_user_action();
-                }
                 let is_too_long = line_error.is_some();
                 let message = line_error.unwrap_or_else(|| error.message().to_owned());
                 self.show_load_error(pane, file, &message, is_too_long);
@@ -190,9 +180,9 @@ impl FileDiff {
         }
 
         let area = &self.widgets().msgarea_mgr[pane];
-        if loader.encoding().is_none() && !area.has_message() {
+        if fileio::detected_encoding(loader).is_none() && !area.has_message() {
             let (start, end) = buffer.bounds();
-            let text = buffer.text(&start, &end, false).unwrap_or_default();
+            let text = buffer.text(&start, &end, false);
             // This is how the loader displays null characters.
             if text.contains("\\00") {
                 let name = markup_escape_text(&file.parse_name());
@@ -244,9 +234,8 @@ impl FileDiff {
         let icon = Some("dialog-warning-symbolic");
         let message = area.new_from_text_and_icon(primary, Some(secondary), icon);
         area.set_msg_id(MSG_LINE_TOO_LONG);
-        message.add_button(&tr("Hi_de"), ResponseType::Close);
-        message.add_button(&tr("_Load anyway"), ResponseType::Ok);
-        self.connect_message(&message, |obj| {
+        self.add_common_button(&message, &tr("Hi_de"), |_| {});
+        self.add_common_button(&message, &tr("_Load anyway"), |obj| {
             obj.imp().force_load.set(true);
             obj.reload_files();
         });
@@ -260,9 +249,12 @@ impl FileDiff {
     }
 
     pub(super) fn revert(&self) {
-        if self.check_unsaved_changes(&[0, 1, 2]) {
-            self.reload_files();
-        }
+        let obj = self.clone();
+        spawn(async move {
+            if obj.check_unsaved_changes(&[0, 1, 2]).await {
+                obj.reload_files();
+            }
+        });
     }
 
     pub(super) fn notify_file_changed(&self, pane: usize) {
@@ -275,31 +267,33 @@ impl FileDiff {
             &tr("Do you want to reload the file?"),
             &tr("_Reload"),
             move || {
-                Self::upgrade_then(&weak, |obj| {
+                let Some(obj) = weak.upgrade() else { return };
+                spawn(async move {
                     let buffer = obj.buffer(pane);
                     let data = buffer.data();
-                    if let Some(file) = data.gfile() {
-                        if obj.check_unsaved_changes(&[pane]) {
-                            obj.set_file(pane, &file, data.encoding());
-                        }
+                    let Some(file) = data.gfile() else { return };
+                    if obj.check_unsaved_changes(&[pane]).await {
+                        obj.set_file(pane, &file, data.encoding());
                     }
                 });
             },
         );
     }
 
-    pub(super) fn on_files_dropped(&self, pane: usize, uris: &[glib::GString]) {
-        let files: Vec<_> = uris.iter().map(|uri| gio::File::for_uri(uri)).collect();
-        if files.len() == self.num_panes() {
-            if self.check_unsaved_changes(&[0, 1, 2]) {
-                let files: Vec<_> = files.into_iter().map(Some).collect();
-                self.set_files(&files, &[]);
+    pub(super) fn on_files_dropped(&self, pane: usize, files: Vec<gio::File>) {
+        let obj = self.clone();
+        spawn(async move {
+            if files.len() == obj.num_panes() {
+                if obj.check_unsaved_changes(&[0, 1, 2]).await {
+                    let files: Vec<_> = files.into_iter().map(Some).collect();
+                    obj.set_files(&files, &[]);
+                }
+            } else if let [file] = &files[..] {
+                if obj.check_unsaved_changes(&[pane]).await {
+                    obj.set_file(pane, file, None);
+                }
             }
-        } else if let [file] = &files[..] {
-            if self.check_unsaved_changes(&[pane]) {
-                self.set_file(pane, file, None);
-            }
-        }
+        });
     }
 
     // State of the files
@@ -330,7 +324,7 @@ impl FileDiff {
         let toggle = &self.widgets().readonlytoggle[pane];
         toggle.set_active(!editable);
         let icon = if editable { "changes-allow-symbolic" } else { "changes-prevent-symbolic" };
-        set_button_icon(toggle, icon);
+        toggle.set_icon_name(icon);
         self.view(pane).set_editable(editable);
         self.update_cursor(pane, true);
     }
@@ -351,7 +345,7 @@ impl FileDiff {
             let is_writable = buffer.data().writable();
             let icon =
                 if is_writable { "document-save-symbolic" } else { "document-save-as-symbolic" };
-            set_button_icon(button, icon);
+            button.set_icon_name(icon);
         }
         let targets: Vec<_> = buffers.iter().map(|b| b.data().gfiletarget()).collect();
         let parent = find_shared_parent_path(&targets);
@@ -376,34 +370,55 @@ impl FileDiff {
         let buffer = self.buffer(pane);
         let data = buffer.data();
         if save_as || data.gfiletarget().is_none() || !data.writable() {
-            let prompt = match (pane, self.num_panes()) {
-                (0, _) => tr("Save Left Pane As"),
-                (1, 3) => tr("Save Middle Pane As"),
-                _ => tr("Save Right Pane As"),
-            };
-            let file = match prompt_save_filename(&prompt, Some(self.upcast_ref())) {
-                Ok(Some(file)) => file,
-                Ok(None) => return,
-                Err(error) => {
-                    let message = tr("Please consider copying any critical changes to \
-                        another program or file to avoid data loss.");
-                    let error = markup_escape_text(error.message());
-                    let secondary = tr("{}\n\n\
-                        Oxymeld encountered a critical error while running:\n<tt>{}</tt>")
-                    .replacen("{}", &message, 1)
-                    .replacen("{}", &error, 1);
-                    error_dialog(&tr("Saving failed"), &secondary);
-                    return;
+            let obj = self.clone();
+            spawn(async move {
+                if obj.choose_new_name(pane).await {
+                    obj.write_file(pane, force_overwrite);
+                } else if obj.state() == ComparisonState::Closing {
+                    obj.set_state(ComparisonState::Normal);
                 }
-            };
-            if let Some(path) = file.path() {
-                data.set_label(&path.to_string_lossy());
-            }
-            data.set_gfile(Some(file.clone()));
-            data.set_savefile(None);
-            self.widgets().filelabel[pane].set_gfile(Some(file));
+            });
+        } else {
+            self.write_file(pane, force_overwrite);
         }
+    }
 
+    /// Ask for another file to save a pane to.  Returns whether the user has chosen one.
+    async fn choose_new_name(&self, pane: usize) -> bool {
+        let prompt = match (pane, self.num_panes()) {
+            (0, _) => tr("Save Left Pane As"),
+            (1, 3) => tr("Save Middle Pane As"),
+            _ => tr("Save Right Pane As"),
+        };
+        let file = match prompt_save_filename(&prompt, self).await {
+            Ok(Some(file)) => file,
+            Ok(None) => return false,
+            Err(error) => {
+                let message = tr("Please consider copying any critical changes to \
+                    another program or file to avoid data loss.");
+                let error = markup_escape_text(error.message());
+                let secondary = tr("{}\n\n\
+                    Oxymeld encountered a critical error while running:\n<tt>{}</tt>")
+                .replacen("{}", &message, 1)
+                .replacen("{}", &error, 1);
+                error_dialog(&tr("Saving failed"), &secondary);
+                return false;
+            }
+        };
+        let buffer = self.buffer(pane);
+        let data = buffer.data();
+        if let Some(path) = file.path() {
+            data.set_label(&path.to_string_lossy());
+        }
+        data.set_gfile(Some(file.clone()));
+        data.set_savefile(None);
+        self.widgets().filelabel[pane].set_gfile(Some(file));
+        true
+    }
+
+    fn write_file(&self, pane: usize, force_overwrite: bool) {
+        let buffer = self.buffer(pane);
+        let data = buffer.data();
         if !force_overwrite && !data.current_on_disk() {
             let name =
                 data.gfile().map(|f| markup_escape_text(&f.parse_name())).unwrap_or_default();
@@ -412,18 +427,17 @@ impl FileDiff {
                 Some(&tr("If you save it, any external changes will be lost.")),
                 Some("dialog-warning-symbolic"),
             );
-            message.add_button(&tr("Save Anyway"), ResponseType::Accept);
-            message.add_button(&tr("Don’t Save"), ResponseType::Close);
-            let weak = self.downgrade();
-            message.connect_response(move |_, response| {
-                Self::upgrade_then(&weak, |obj| {
-                    obj.widgets().msgarea_mgr[pane].clear();
-                    if response == ResponseType::Accept {
-                        obj.save_file(pane, save_as, true);
-                    }
+            for (label, save) in [(tr("Save Anyway"), true), (tr("Don’t Save"), false)] {
+                let weak = self.downgrade();
+                message.add_button(&label, move || {
+                    Self::upgrade_then(&weak, |obj| {
+                        obj.widgets().msgarea_mgr[pane].clear();
+                        if save {
+                            obj.write_file(pane, true);
+                        }
+                    });
                 });
-            });
-            message.show_all();
+            }
             return;
         }
 
@@ -435,22 +449,16 @@ impl FileDiff {
         data.disconnect_monitor();
         // Keeps the document until the file has been written.
         let obj = self.clone();
-        fileio::save(&saver, move |saver, result| obj.file_saved(pane, &target, saver, result));
+        fileio::save(&saver, move |_, result| obj.file_saved(pane, &target, result));
     }
 
-    fn file_saved(
-        &self,
-        pane: usize,
-        file: &gio::File,
-        saver: &FileSaver,
-        result: Result<(), glib::Error>,
-    ) {
+    fn file_saved(&self, pane: usize, file: &gio::File, result: Result<(), glib::Error>) {
         let buffer = self.buffer(pane);
         buffer.data().connect_monitor();
         if let Err(error) = result {
             let name = file.parse_name();
             let escaped = markup_escape_text(&name);
-            let encoding = FileSaverExt::file(saver).and_then(|f| f.encoding());
+            let encoding = buffer.data().encoding();
             let secondary = match encoding {
                 Some(encoding) if error.matches(gio::IOErrorEnum::InvalidData) => {
                     tr("File “{}” contains characters that can’t be encoded \
@@ -479,7 +487,10 @@ impl FileDiff {
         }
         if self.state() == ComparisonState::Closing {
             if (0..3).all(|p| !self.buffer(p).is_modified()) {
-                self.close_if_possible();
+                let obj = self.clone();
+                spawn(async move {
+                    obj.close_if_possible().await;
+                });
             }
         } else {
             self.set_state(ComparisonState::Normal);
@@ -488,122 +499,110 @@ impl FileDiff {
 
     // Closing
 
-    fn dialog_from_resource(&self, resource: &str, id: &str) -> Option<gtk::MessageDialog> {
-        let dialog: gtk::MessageDialog = gtk::Builder::from_resource(resource).object(id)?;
-        dialog.set_transient_for(self.toplevel().and_downcast_ref::<gtk::Window>());
-        Some(dialog)
-    }
-
     /// Ask whether changes may be lost.  Returns true if so, or if there are none.
-    pub(super) fn check_unsaved_changes(&self, panes: &[usize]) -> bool {
+    pub(super) async fn check_unsaved_changes(&self, panes: &[usize]) -> bool {
         let unsaved: Vec<String> = panes
             .iter()
             .map(|&p| self.buffer(p))
             .filter(|b| b.is_modified())
-            .map(|b| format!("\t• {}", b.data().label()))
+            .map(|b| format!("• {}", b.data().label()))
             .collect();
         if unsaved.is_empty() {
             return true;
         }
-        let resource = "/io/github/peniwize/Oxymeld/ui/revert-dialog.ui";
-        let Some(dialog) = self.dialog_from_resource(resource, "revert_dialog") else {
-            return false;
-        };
-        let list = gtk::Label::new(Some(&unsaved.join("\n")));
-        list.set_xalign(0.0);
-        list.show();
-        if let Ok(area) = dialog.message_area().downcast::<gtk::Box>() {
-            area.pack_start(&list, false, true, 0);
-        }
-        let response = dialog.run();
-        // Nothing uses the dialog after this.
-        unsafe { dialog.destroy() };
-        response == ResponseType::Ok
+        let (cancel, replace) = (tr("_Cancel"), tr("_Discard"));
+        let dialog = question(
+            &tr("Discard unsaved changes to documents?"),
+            &tr("Changes made to the following documents will be permanently lost:"),
+            &[
+                (CANCEL, &cancel, ResponseAppearance::Default),
+                ("discard", &replace, ResponseAppearance::Destructive),
+            ],
+        );
+        let list = gtk::Label::builder().label(unsaved.join("\n")).xalign(0.0).wrap(true).build();
+        dialog.set_extra_child(Some(&list));
+        ask(dialog, Some(self)).await == "discard"
     }
 
-    /// Ask whether to save changes.
-    ///
-    /// Returns `Ok` if there is nothing to save, `Apply` if files are being saved, and `Cancel`.
-    fn check_save_modified(&self) -> ResponseType {
+    /// Ask whether to save changes.  Returns `Closed` if there is nothing (more) to save.
+    async fn check_save_modified(&self) -> CloseResult {
         let buffers: Vec<MeldBuffer> = self.panes().map(|p| self.buffer(p)).collect();
         if buffers.iter().any(|b| b.is_modified()) {
-            let resource = "/io/github/peniwize/Oxymeld/ui/save-confirm-dialog.ui";
-            let Some(dialog) = self.dialog_from_resource(resource, "save-confirm-dialog") else {
-                return ResponseType::Cancel;
-            };
-            let area = dialog.message_area().downcast::<gtk::Box>().ok();
+            let [cancel, close, save] = [tr("_Cancel"), tr("Close _without Saving"), tr("_Save")];
+            let dialog = question(
+                &tr("Save changes to documents before closing?"),
+                &tr("If you don’t save, changes will be permanently lost."),
+                &[
+                    (CANCEL, &cancel, ResponseAppearance::Default),
+                    ("close", &close, ResponseAppearance::Destructive),
+                    ("save", &save, ResponseAppearance::Suggested),
+                ],
+            );
+            let list = gtk::Box::new(gtk::Orientation::Vertical, 6);
             let buttons: Vec<gtk::CheckButton> = buffers
                 .iter()
                 .map(|buffer| {
                     let button = gtk::CheckButton::with_label(&buffer.data().label());
                     button.set_sensitive(buffer.is_modified());
                     button.set_active(buffer.is_modified());
-                    if let Some(area) = &area {
-                        area.pack_start(&button, false, true, 0);
-                    }
+                    list.append(&button);
                     button
                 })
                 .collect();
-            if let Some(area) = &area {
-                area.show_all();
-            }
-            let response = dialog.run();
-            let to_save: Vec<bool> = buttons.iter().map(|b| b.is_active()).collect();
-            // Nothing uses the dialog after this.
-            unsafe { dialog.destroy() };
-            match response {
-                ResponseType::Ok => {
-                    for (pane, _) in to_save.iter().enumerate().filter(|(_, save)| **save) {
+            dialog.set_extra_child(Some(&list));
+            match &ask(dialog, Some(self)).await[..] {
+                "save" => {
+                    for (pane, _) in buttons.iter().enumerate().filter(|(_, b)| b.is_active()) {
                         self.save_file(pane, false, false);
                     }
                     // The tab is closed when the files have been written.
-                    return ResponseType::Apply;
+                    return CloseResult::Saving;
                 }
-                ResponseType::Close => {}
+                "close" => {}
                 _ => {
                     self.set_state(ComparisonState::Normal);
-                    return ResponseType::Cancel;
+                    return CloseResult::Cancelled;
                 }
             }
         }
-        self.prompt_resolve_conflict();
-        ResponseType::Ok
+        self.prompt_resolve_conflict().await;
+        CloseResult::Closed
     }
 
     /// Offer to tell the version control system that a conflict has been resolved.
-    fn prompt_resolve_conflict(&self) {
+    async fn prompt_resolve_conflict(&self) {
         let meta = self.imp().meta.borrow().clone();
         if !meta.prompt_resolve || !self.imp().middle_saved.get() {
             return;
         }
         let Some(parent) = meta.parent.filter(|p| p.can_resolve()) else { return };
-        let response = modal_dialog(
+        let (cancel, resolve) = (tr("Cancel"), tr("Mark _Resolved"));
+        let dialog = question(
             &tr("Mark conflict as resolved?"),
             &tr("If the conflict was resolved successfully, you may mark it as resolved now."),
-            Buttons::Custom(&[
-                (&tr("Cancel"), ResponseType::Cancel, None),
-                (&tr("Mark _Resolved"), ResponseType::Ok, None),
-            ]),
-            Some(self.upcast_ref()),
-            MessageType::Question,
+            &[
+                (CANCEL, &cancel, ResponseAppearance::Default),
+                ("resolve", &resolve, ResponseAppearance::Suggested),
+            ],
         );
+        let answer = ask(dialog, Some(self)).await;
         let path = self.buffer(1).data().gfiletarget().and_then(|f| f.path());
-        if let (ResponseType::Ok, Some(path)) = (response, path) {
+        if let ("resolve", Some(path)) = (&answer[..], path) {
             parent.resolve(&path);
         }
     }
 
     /// Close the tab, unless the user wants to keep it.
-    pub(super) fn close_if_possible(&self) -> ResponseType {
+    pub(super) async fn close_if_possible(&self) -> CloseResult {
         self.set_state(ComparisonState::Closing);
-        let response = self.check_save_modified();
-        if response == ResponseType::Ok {
+        let result = self.check_save_modified().await;
+        if result == CloseResult::Closed {
             for pane in 0..3 {
                 self.buffer(pane).data().disconnect_monitor();
             }
             self.imp().inline_matcher.replace(None);
             self.emit_closed(0);
         }
-        response
+        result
     }
 }

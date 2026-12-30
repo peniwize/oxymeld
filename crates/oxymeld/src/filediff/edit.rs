@@ -21,6 +21,7 @@
 
 use super::{FileDiff, MSG_SYNCPOINTS};
 use crate::actiongutter::ChunkAction;
+use crate::buffer::BufferPlaces;
 use crate::bufferlines::LineTexts;
 use crate::misc::error_dialog;
 use crate::sourceview::AnimationType;
@@ -122,18 +123,16 @@ impl FileDiff {
         }
     }
 
-    fn highlight(&self, pane: usize, marks: (Option<TextMark>, Option<TextMark>), colour: &str) {
-        if let (Some(start), Some(end)) = marks {
-            let kind = AnimationType::Fill;
-            self.view(pane).add_fading_highlight((start, end), colour, 500_000, kind, 1.0);
-        }
+    fn highlight(&self, pane: usize, marks: (TextMark, TextMark), colour: &str) {
+        let kind = AnimationType::Fill;
+        self.view(pane).add_fading_highlight(marks, colour, 500_000, kind, 1.0);
     }
 
     fn lines_of_chunk(&self, pane: usize, chunk: &DiffChunk) -> String {
         let buffer = self.buffer(pane);
         let start = buffer.iter_at_line_or_eof(chunk.start_a as i32);
         let end = buffer.iter_at_line_or_eof(chunk.end_a as i32);
-        buffer.text(&start, &end, false).map(String::from).unwrap_or_default()
+        buffer.text(&start, &end, false).into()
     }
 
     /// Insert the lines of a change above or below those in the other pane.
@@ -166,7 +165,7 @@ impl FileDiff {
         let new_end = buffer.insert_at_line(line, &text);
         // Placing the cursor can change the buffer's text, but never does.
         let end_mark = buffer.create_mark(None, &new_end, true);
-        buffer.place_cursor(&buffer.iter_at_line(line));
+        buffer.place_cursor(&buffer.start_of_line(line));
         buffer.end_user_action();
         let colour = if chunk.start_a == chunk.end_a { "conflict" } else { "insert" };
         self.highlight(to, (start_mark, end_mark), colour);
@@ -228,9 +227,7 @@ impl FileDiff {
             _ => return,
         };
         for pane in panes {
-            if let Some(cursor) = self.buffer(pane).get_insert() {
-                self.view(pane).scroll_mark_onscreen(&cursor);
-            }
+            self.view(pane).scroll_mark_onscreen(&self.buffer(pane).get_insert());
         }
     }
 
@@ -240,19 +237,17 @@ impl FileDiff {
         let Some(pane) = self.focused_pane() else { return };
         let buffer = self.buffer(pane);
         let place = buffer.iter_at_offset(buffer.cursor_position());
-        if let Some(mark) = buffer.create_mark(None, &place, false) {
-            self.syncpoints().borrow_mut().add(pane, mark);
-            self.refresh_sync_points();
-        }
+        let mark = buffer.create_mark(None, &place, false);
+        self.syncpoints().borrow_mut().add(pane, mark);
+        self.refresh_sync_points();
     }
 
     pub(super) fn remove_sync_point(&self) {
         let Some(pane) = self.focused_pane() else { return };
-        if let Some(cursor) = self.buffer(pane).get_insert() {
-            let removed = self.syncpoints().borrow_mut().remove(pane, &cursor);
-            if removed {
-                self.refresh_sync_points();
-            }
+        let cursor = self.buffer(pane).get_insert();
+        let removed = self.syncpoints().borrow_mut().remove(pane, &cursor);
+        if removed {
+            self.refresh_sync_points();
         }
     }
 
@@ -264,7 +259,7 @@ impl FileDiff {
         let has_points = !self.syncpoints().borrow().valid_points().is_empty();
         if has_points {
             for area in &self.widgets().msgarea_mgr {
-                let message = area.new_from_text_and_icon(
+                area.new_from_text_and_icon(
                     &tr("Live comparison updating disabled"),
                     Some(&tr("Live updating of comparisons is disabled when \
                         synchronization points are active. You can still \
@@ -273,7 +268,6 @@ impl FileDiff {
                     None,
                 );
                 area.set_msg_id(MSG_SYNCPOINTS);
-                message.show_all();
             }
         }
         self.refresh_comparison();
@@ -321,11 +315,7 @@ impl FileDiff {
             );
             return;
         }
-        let [left, right, _] = self
-            .widgets()
-            .filelabel
-            .each_ref()
-            .map(|l| ButtonExt::label(l).map(String::from).unwrap_or_default());
+        let [left, right, _] = self.widgets().filelabel.each_ref().map(|l| l.shown_label());
         self.set_pane_labels(&[right, left]);
         self.set_files(&[files[1].clone(), files[0].clone()], &[]);
     }

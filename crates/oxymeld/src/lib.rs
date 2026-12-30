@@ -24,32 +24,31 @@ pub mod bufferlines;
 pub mod chunkmap;
 pub mod conf;
 pub mod diffgrid;
-pub mod dirdiff;
+//PORT pub mod dirdiff;
 pub mod externalhelpers;
 pub mod filediff;
 pub mod fileio;
 pub mod gutterrendererchunk;
-pub mod imagediff;
+//PORT pub mod imagediff;
 pub mod inlinematcher;
 pub mod iohelpers;
 pub mod linkmap;
 pub mod melddoc;
 pub mod menuhelpers;
 pub mod misc;
-pub mod newdifftab;
-pub mod patchdialog;
+//PORT pub mod newdifftab;
+//PORT pub mod patchdialog;
 pub mod platform;
-pub mod preferences;
+//PORT pub mod preferences;
 pub mod recent;
 pub mod settings;
 pub mod sourceview;
 pub mod style;
 pub mod subclass;
-pub mod template;
-pub mod tree;
-pub mod treehelpers;
+//PORT pub mod tree;
+//PORT pub mod treehelpers;
 pub mod ui;
-pub mod vcview;
+//PORT pub mod vcview;
 pub mod window;
 pub mod windowstate;
 
@@ -62,3 +61,89 @@ pub fn register_resources() -> Result<(), glib::Error> {
     gio::resources_register(&gio::Resource::from_data(&glib::Bytes::from(DATA))?);
     Ok(())
 }
+
+//PORT-STUBS-BEGIN
+macro_rules! stub_doc {
+    ($module:ident, $name:ident) => {
+        pub mod $module {
+            use gtk::subclass::prelude::*;
+            use gtk::{gio, glib};
+            mod imp {
+                use super::*;
+                #[derive(Default)]
+                pub struct $name;
+                #[glib::object_subclass]
+                impl ObjectSubclass for $name {
+                    const NAME: &'static str = stringify!($name);
+                    type Type = super::$name;
+                    type ParentType = gtk::Box;
+                    type Interfaces = (crate::melddoc::MeldDoc,);
+                }
+                impl ObjectImpl for $name {}
+                impl WidgetImpl for $name {}
+                impl BoxImpl for $name {}
+                impl crate::melddoc::DocImpl for $name {
+                    fn base(&self) -> Option<&crate::melddoc::DocBase> {
+                        None
+                    }
+                }
+            }
+            glib::wrapper! {
+                pub struct $name(ObjectSubclass<imp::$name>)
+                    @extends gtk::Box, gtk::Widget,
+                    @implements crate::melddoc::MeldDoc, gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+            }
+            #[allow(unused)]
+            impl $name {
+                pub fn stub() -> Self { glib::Object::new() }
+                pub fn set_folders(&self, _: &[gio::File]) {}
+                pub fn set_files(&self, _: &[Option<gio::File>]) {}
+                pub fn auto_compare(&self) {}
+                pub fn set_location(&self, _: Option<&std::path::Path>) {}
+                pub fn compare_single_file(&self, _: &std::path::Path) -> Result<(), String> { Ok(()) }
+                pub fn can_resolve(&self) -> bool { false }
+                pub fn resolve(&self, _: &std::path::Path) {}
+            }
+            pub fn files_are_images(_: &[Option<gio::File>]) -> bool { false }
+            pub fn delete_temp_files() {}
+        }
+    };
+}
+stub_doc!(dirdiff, DirDiff);
+stub_doc!(imagediff, ImageDiff);
+stub_doc!(newdifftab, NewDiffTab);
+stub_doc!(vcview, VcView);
+impl dirdiff::DirDiff {
+    pub fn new(_: usize) -> Self {
+        Self::stub()
+    }
+}
+impl imagediff::ImageDiff {
+    pub fn new(_: usize) -> Self {
+        Self::stub()
+    }
+}
+impl vcview::VcView {
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> Self {
+        Self::stub()
+    }
+}
+impl newdifftab::NewDiffTab {
+    pub fn new(_: &window::MeldWindow) -> Self {
+        Self::stub()
+    }
+}
+pub mod preferences {
+    pub fn show(_: Option<&gtk::Window>) {}
+}
+pub mod patchdialog {
+    pub struct PatchDialog;
+    impl PatchDialog {
+        pub fn new(_: &crate::filediff::FileDiff) -> Self {
+            PatchDialog
+        }
+        pub fn show(&self) {}
+    }
+}
+//PORT-STUBS-END

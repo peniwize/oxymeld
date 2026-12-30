@@ -34,7 +34,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gio, glib, CompositeTemplate, ResponseType};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::unifieddiff::{patch_lines, unified_diff};
-use sourceview4::prelude::BufferExt as _;
+use sourceview5::prelude::BufferExt as _;
 use std::cell::RefCell;
 
 const COPY: ResponseType = ResponseType::Other(1);
@@ -56,7 +56,7 @@ mod imp {
         #[template_child]
         pub side_selection_label: TemplateChild<gtk::Label>,
         #[template_child]
-        pub textview: TemplateChild<sourceview4::View>,
+        pub textview: TemplateChild<sourceview5::View>,
         /// Texts and names of the panes
         pub panes: RefCell<Vec<(Vec<String>, String)>>,
         settings_handler: RefCell<Option<glib::SignalHandlerId>>,
@@ -69,8 +69,7 @@ mod imp {
         type ParentType = gtk::Dialog;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-            sourceview4::View::ensure_type();
+            sourceview5::View::ensure_type();
             template::bind::<Self>(class);
         }
 
@@ -82,7 +81,7 @@ mod imp {
     impl ObjectImpl for PatchDialog {
         fn constructed(&self) {
             self.parent_constructed();
-            let buffer = sourceview4::Buffer::new(None::<&gtk::TextTagTable>);
+            let buffer = sourceview5::Buffer::new(None::<&gtk::TextTagTable>);
             buffer.set_language(language_from_mime_type("text/x-diff").as_ref());
             buffer.set_highlight_syntax(true);
             self.textview.set_buffer(Some(&buffer));
@@ -106,8 +105,6 @@ mod imp {
     }
 
     impl WidgetImpl for PatchDialog {}
-    impl ContainerImpl for PatchDialog {}
-    impl BinImpl for PatchDialog {}
     impl WindowImpl for PatchDialog {}
     impl DialogImpl for PatchDialog {}
 
@@ -150,7 +147,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct PatchDialog(ObjectSubclass<imp::PatchDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Bin, gtk::Container, gtk::Widget,
+        @extends gtk::Dialog, gtk::Window, gtk::Widget,
         @implements gtk::Buildable;
 }
 
@@ -167,9 +164,9 @@ fn remove_common_folder(names: &mut [String]) {
     }
 }
 
-fn save_patch(buffer: &sourceview4::Buffer, file: &gio::File) {
-    let source = sourceview4::File::new();
-    let saver = sourceview4::FileSaver::with_target(buffer, &source, file);
+fn save_patch(buffer: &sourceview5::Buffer, file: &gio::File) {
+    let source = sourceview5::File::new();
+    let saver = sourceview5::FileSaver::with_target(buffer, &source, file);
     let name = gio::prelude::FileExt::parse_name(file);
     let used = (buffer.clone(), source);
     fileio::save(&saver, move |_, result| {
@@ -211,7 +208,7 @@ impl PatchDialog {
     pub fn run(&self) {
         self.imp().update_patch();
         let response = DialogExt::run(self);
-        let buffer = self.imp().textview.buffer().and_downcast::<sourceview4::Buffer>();
+        let buffer = self.imp().textview.buffer().and_downcast::<sourceview5::Buffer>();
         if let Some(buffer) = buffer {
             if response == COPY {
                 let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);

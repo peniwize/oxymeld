@@ -52,7 +52,6 @@ mod imp {
         type ParentType = gtk::ComboBox;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
         }
     }
 
@@ -72,8 +71,6 @@ mod imp {
     }
 
     impl WidgetImpl for HistoryCombo {}
-    impl ContainerImpl for HistoryCombo {}
-    impl BinImpl for HistoryCombo {}
     crate::subclassable!(HistoryCombo: gtk::ComboBox);
 
     impl HistoryCombo {
@@ -90,7 +87,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct HistoryCombo(ObjectSubclass<imp::HistoryCombo>)
-        @extends gtk::ComboBox, gtk::Bin, gtk::Container, gtk::Widget,
+        @extends gtk::ComboBox, gtk::Widget,
         @implements gtk::Buildable, gtk::CellEditable, gtk::CellLayout;
 }
 

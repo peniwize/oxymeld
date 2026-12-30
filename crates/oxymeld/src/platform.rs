@@ -19,12 +19,28 @@
 use gtk::prelude::*;
 use gtk::{gio, glib};
 
+/// The keyboard shortcut for this system, with "<Primary>" for the usual modifier key.
+pub fn accelerator(accel: &str) -> String {
+    let primary = if cfg!(target_os = "macos") { "<Meta>" } else { "<Control>" };
+    accel.replace("<Primary>", primary)
+}
+
+/// Whether the usual modifier key is one of these.
+pub fn is_primary_key(key: gtk::gdk::Key) -> bool {
+    use gtk::gdk::Key;
+    if cfg!(target_os = "macos") {
+        matches!(key, Key::Meta_L | Key::Meta_R)
+    } else {
+        matches!(key, Key::Control_L | Key::Control_R)
+    }
+}
+
 /// Call the function when the user ends the program with Ctrl+C in the terminal.
 ///
 /// On Windows the program ends at once.
 pub fn on_interrupt(mut f: impl FnMut() + 'static) {
     #[cfg(unix)]
-    glib::unix_signal_add_local(2, move || {
+    glib_unix::unix_signal_add_local(2, move || {
         f();
         glib::ControlFlow::Continue
     });

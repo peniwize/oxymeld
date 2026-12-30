@@ -24,9 +24,9 @@ use crate::sourceview::{LinePositions, MeldSourceView};
 use crate::style::{common_theme, ColourMap};
 use crate::ui::gtkutil::set_source;
 use gtk::cairo::Context;
-use gtk::glib;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
+use gtk::{glib, graphene};
 use oxymeld_core::matchers::myers::DiffChunk;
 use std::cell::RefCell;
 use std::f64::consts::FRAC_PI_2;
@@ -59,7 +59,7 @@ mod imp {
     impl ObjectSubclass for LinkMap {
         const NAME: &'static str = "LinkMap";
         type Type = super::LinkMap;
-        type ParentType = gtk::DrawingArea;
+        type ParentType = gtk::Widget;
 
         fn class_init(class: &mut Self::Class) {
             class.set_css_name("link-map");
@@ -67,6 +67,11 @@ mod imp {
     }
 
     impl ObjectImpl for LinkMap {
+        fn constructed(&self) {
+            self.parent_constructed();
+            self.obj().set_overflow(gtk::Overflow::Hidden);
+        }
+
         fn dispose(&self) {
             if let Some(handler) = self.settings_handler.take() {
                 meld_settings().disconnect(handler);
@@ -74,16 +79,15 @@ mod imp {
         }
     }
 
-    impl DrawingAreaImpl for LinkMap {}
-
     impl WidgetImpl for LinkMap {
-        fn draw(&self, context: &Context) -> glib::Propagation {
+        fn snapshot(&self, snapshot: &gtk::Snapshot) {
             let links = self.links.borrow().clone();
+            let (width, height) = (self.obj().width() as f32, self.obj().height() as f32);
             if let Some(links) = links {
+                let area = graphene::Rect::new(0.0, 0.0, width, height);
                 // cairo keeps an error itself; there is nothing to do about it here.
-                let _ = self.draw_links(context, &links);
+                let _ = self.draw_links(&snapshot.append_cairo(&area), &links);
             }
-            glib::Propagation::Proceed
         }
     }
 
@@ -92,13 +96,11 @@ mod imp {
             let obj = self.obj();
             let views = &links.views;
             let visible = [0, 1].map(|i| views[i].visible_rect());
-            let y_offset = [0, 1]
-                .map(|i| views[i].translate_coordinates(&*obj, 0, 0).map_or(0, |(_, y)| y) + 1);
-            let clip_y = y_offset[0].min(y_offset[1]) - 1;
-            let clip_height = visible[0].height().max(visible[1].height()) + 2;
-            let (width, height) = (obj.allocated_width(), obj.allocated_height());
-            let (y, h) = (f64::from(clip_y), f64::from(clip_height));
-            gtk::render_background(&obj.style_context(), context, 0.0, y, width.into(), h);
+            let y_offset = [0, 1].map(|i| {
+                let origin = views[i].compute_point(&*obj, &graphene::Point::zero());
+                origin.map_or(0, |p| p.y().round() as i32) + 1
+            });
+            let (width, height) = (obj.width(), obj.height());
             context.set_line_width(1.0);
 
             let lines = [0, 1].map(|i| {
@@ -157,35 +159,16 @@ mod imp {
     }
 }
 
-mod scroll_imp {
-    use super::*;
-
-    #[derive(Default)]
-    pub struct ScrollLinkMap;
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for ScrollLinkMap {
-        const NAME: &'static str = "ScrollLinkMap";
-        type Type = super::ScrollLinkMap;
-        type ParentType = gtk::DrawingArea;
-    }
-
-    impl ObjectImpl for ScrollLinkMap {}
-    impl WidgetImpl for ScrollLinkMap {}
-    impl DrawingAreaImpl for ScrollLinkMap {}
-}
-
 glib::wrapper! {
     pub struct LinkMap(ObjectSubclass<imp::LinkMap>)
-        @extends gtk::DrawingArea, gtk::Widget,
-        @implements gtk::Buildable;
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
 }
 
-glib::wrapper! {
-    /// The space between folder panes
-    pub struct ScrollLinkMap(ObjectSubclass<scroll_imp::ScrollLinkMap>)
-        @extends gtk::DrawingArea, gtk::Widget,
-        @implements gtk::Buildable;
+impl Default for LinkMap {
+    fn default() -> Self {
+        glib::Object::new()
+    }
 }
 
 impl LinkMap {
@@ -206,11 +189,13 @@ impl LinkMap {
         imp.links.replace(Some(Rc::new(links)));
         imp.colours.replace(common_theme());
         if imp.settings_handler.borrow().is_none() {
-            let handler = meld_settings().connect_changed(
-                glib::clone!(@weak self as this => move |_, key| if key == "style-scheme" {
+            let weak = self.downgrade();
+            let handler = meld_settings().connect_changed(move |_, key| {
+                if let Some(this) = weak.upgrade().filter(|_| key == "style-scheme") {
                     this.imp().colours.replace(common_theme());
-                }),
-            );
+                    this.queue_draw();
+                }
+            });
             imp.settings_handler.replace(Some(handler));
         }
     }

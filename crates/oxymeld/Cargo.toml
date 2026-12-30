@@ -13,10 +13,14 @@ publish = false
 oxymeld-core = { path = "../oxymeld-core" }
 oxymeld-vc = { path = "../oxymeld-vc" }
 pyre = { path = "../pyre" }
-gtk = { version = "0.18.2", features = ["v3_24"] }
-sourceview4 = "0.5.0"
+adw = { package = "libadwaita", version = "0.9.2", features = ["v1_5"] }
+gtk = { package = "gtk4", version = "0.11.5", features = ["v4_14"] }
+sourceview5 = { version = "0.11.3", features = ["v5_12"] }
 memchr = "2"
 siphasher = "1"
+
+[target.'cfg(unix)'.dependencies]
+glib-unix = "0.22"
 
 # These need GTK on the main thread, so they have their own `main`.
 [dev-dependencies]

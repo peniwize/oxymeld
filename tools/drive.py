@@ -41,13 +41,14 @@ from gi.repository import Gdk  # noqa: E402
 
 out, steps, program = sys.argv[1], json.loads(sys.argv[2]), sys.argv[3:]
 os.makedirs(out, exist_ok=True)
-config = os.path.join(os.environ["HOME"], ".config/gtk-3.0")
-os.makedirs(config)
-with open(os.path.join(config, "settings.ini"), "w") as f:
-    f.write("[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
-    if not os.environ.get("OVERLAY"):
-        # Overlay scrollbars fade at a time that differs with each run.
-        f.write("gtk-overlay-scrolling=0\n")
+for version in ("3.0", "4.0"):
+    config = os.path.join(os.environ["HOME"], ".config/gtk-" + version)
+    os.makedirs(config)
+    with open(os.path.join(config, "settings.ini"), "w") as f:
+        f.write("[Settings]\ngtk-cursor-blink=0\ngtk-enable-animations=0\n")
+        if not os.environ.get("OVERLAY"):
+            # Overlay scrollbars fade at a time that differs with each run.
+            f.write("gtk-overlay-scrolling=0\n")
 if os.environ.get("MELD_SETTINGS"):
     path = os.path.join(os.environ["HOME"], ".config/glib-2.0/settings")
     os.makedirs(path)

@@ -33,7 +33,7 @@ use oxymeld_core::i18n::tr;
 use oxymeld_core::platform::{bytes, from_bytes};
 use oxymeld_vc::ospath::dirname;
 use oxymeld_vc::Vc;
-use sourceview4::prelude::*;
+use sourceview5::prelude::*;
 use std::path::PathBuf;
 
 mod imp {
@@ -59,7 +59,6 @@ mod imp {
         type ParentType = gtk::Dialog;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             CommitMessageSourceView::ensure_type();
             HistoryCombo::ensure_type();
             template::bind::<Self>(class);
@@ -88,8 +87,6 @@ mod imp {
     }
 
     impl WidgetImpl for CommitDialog {}
-    impl ContainerImpl for CommitDialog {}
-    impl BinImpl for CommitDialog {}
     impl WindowImpl for CommitDialog {}
     impl DialogImpl for CommitDialog {}
 
@@ -117,7 +114,6 @@ mod imp {
         type ParentType = gtk::MessageDialog;
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             Self::bind_template(class);
         }
 
@@ -128,8 +124,6 @@ mod imp {
 
     impl ObjectImpl for PushDialog {}
     impl WidgetImpl for PushDialog {}
-    impl ContainerImpl for PushDialog {}
-    impl BinImpl for PushDialog {}
     impl WindowImpl for PushDialog {}
     impl DialogImpl for PushDialog {}
     crate::subclassable!(PushDialog: gtk::MessageDialog);
@@ -137,13 +131,13 @@ mod imp {
 
 glib::wrapper! {
     pub struct CommitDialog(ObjectSubclass<imp::CommitDialog>)
-        @extends gtk::Dialog, gtk::Window, gtk::Bin, gtk::Container, gtk::Widget,
+        @extends gtk::Dialog, gtk::Window, gtk::Widget,
         @implements gtk::Buildable;
 }
 
 glib::wrapper! {
     pub struct PushDialog(ObjectSubclass<imp::PushDialog>)
-        @extends gtk::MessageDialog, gtk::Dialog, gtk::Window, gtk::Bin, gtk::Container,
+        @extends gtk::MessageDialog, gtk::Dialog, gtk::Window, gtk::Container,
             gtk::Widget,
         @implements gtk::Buildable;
 }

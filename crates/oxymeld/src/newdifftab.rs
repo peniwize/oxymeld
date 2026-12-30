@@ -87,7 +87,6 @@ mod imp {
         type Interfaces = (MeldDoc,);
 
         fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
             template::bind::<Self>(class);
         }
 
@@ -114,8 +113,6 @@ mod imp {
     }
 
     impl WidgetImpl for NewDiffTab {}
-    impl ContainerImpl for NewDiffTab {}
-    impl BinImpl for NewDiffTab {}
     crate::subclassable!(NewDiffTab: Alignment);
 
     impl NewDiffTab {
@@ -229,7 +226,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct NewDiffTab(ObjectSubclass<imp::NewDiffTab>)
-        @extends Alignment, gtk::Bin, gtk::Container, gtk::Widget,
+        @extends Alignment, gtk::Widget,
         @implements MeldDoc, gtk::Buildable;
 }
 

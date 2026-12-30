@@ -22,52 +22,50 @@
 use crate::dirdiff::DirDiff;
 use crate::filediff::{FileComparisonMode, FileDiff};
 use crate::imagediff::{files_are_images, ImageDiff};
-use crate::melddoc::{ComparisonState, DiffRequest, DocWindow, MeldDoc, MeldDocExt, Meta};
-use crate::menuhelpers::replace_menu_section;
+use crate::melddoc::{
+    CloseResult, ComparisonState, DiffRequest, DocWindow, MeldDoc, MeldDocExt, Meta,
+};
+use crate::menuhelpers::{menu, replace_menu_section};
+use crate::misc::{guard, spawn};
 use crate::newdifftab::NewDiffTab;
 use crate::recent::{recent_comparisons, RecentType};
 use crate::settings::{meld_settings, settings};
-use crate::template::{self, guard, TemplateCallbacks};
-use crate::ui::notebook::MeldNotebook;
-use crate::ui::notebooklabel::NotebookLabel;
-use crate::ui::recentselector::RecentSelector;
-use crate::ui::util::extract_accels_from_menu;
+use crate::ui::gtkutil::accept_files;
+use crate::ui::recentselector::recent_popover;
 use crate::vcview::VcView;
-use crate::windowstate::SavedWindowState;
-use glib::subclass::InitializingObject;
-use gtk::gio::prelude::FileExt as _;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib, CompositeTemplate};
+use crate::windowstate;
+use adw::prelude::*;
+use adw::subclass::prelude::*;
+use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::task::{Scheduler, Step};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 mod imp {
     use super::*;
 
-    #[derive(CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/appwindow.ui")]
+    pub struct Widgets {
+        pub folder_filter_button: gtk::MenuButton,
+        pub text_filter_button: gtk::MenuButton,
+        pub vc_filter_button: gtk::MenuButton,
+        gear_menu_button: gtk::MenuButton,
+        pub conflict_buttons: gtk::Box,
+        spinner: gtk::Spinner,
+        view_toolbar: adw::Bin,
+        title: adw::WindowTitle,
+        pub tabs: adw::TabView,
+    }
+
     pub struct MeldWindow {
-        #[template_child]
-        pub folder_filter_button: TemplateChild<gtk::MenuButton>,
-        #[template_child]
-        pub text_filter_button: TemplateChild<gtk::MenuButton>,
-        #[template_child]
-        pub gear_menu_button: TemplateChild<gtk::MenuButton>,
-        #[template_child]
-        pub next_conflict_button: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub notebook: TemplateChild<MeldNotebook>,
-        #[template_child]
-        pub previous_conflict_button: TemplateChild<gtk::Button>,
-        #[template_child]
-        pub spinner: TemplateChild<gtk::Spinner>,
-        #[template_child]
-        pub vc_filter_button: TemplateChild<gtk::MenuButton>,
-        #[template_child]
-        pub view_toolbar: TemplateChild<gtk::Box>,
-        window_state: SavedWindowState,
+        widgets: OnceCell<Widgets>,
+        /// The page that is shown
+        current: RefCell<Option<MeldDoc>>,
+        /// The page that can be closed without asking it
+        closed: RefCell<Option<MeldDoc>>,
+        /// The page whose menu is shown
+        menu_page: RefCell<Option<adw::TabPage>>,
+        /// Whether the user is being asked about the tabs, because the window is to be closed
+        is_closing: Cell<bool>,
         /// Close the window when the tabs that are being saved are done.
         should_close: Cell<bool>,
         idle: RefCell<Option<(glib::SourceId, glib::Priority)>>,
@@ -78,16 +76,11 @@ mod imp {
     impl Default for MeldWindow {
         fn default() -> Self {
             MeldWindow {
-                folder_filter_button: Default::default(),
-                text_filter_button: Default::default(),
-                gear_menu_button: Default::default(),
-                next_conflict_button: Default::default(),
-                notebook: Default::default(),
-                previous_conflict_button: Default::default(),
-                spinner: Default::default(),
-                vc_filter_button: Default::default(),
-                view_toolbar: Default::default(),
-                window_state: Default::default(),
+                widgets: Default::default(),
+                current: Default::default(),
+                closed: Default::default(),
+                menu_page: Default::default(),
+                is_closing: Default::default(),
                 should_close: Default::default(),
                 idle: Default::default(),
                 scheduler: Scheduler::lifo(),
@@ -100,39 +93,46 @@ mod imp {
     impl ObjectSubclass for MeldWindow {
         const NAME: &'static str = "MeldWindow";
         type Type = super::MeldWindow;
-        type ParentType = gtk::ApplicationWindow;
+        type ParentType = adw::ApplicationWindow;
+    }
 
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-            MeldNotebook::ensure_type();
-            RecentSelector::ensure_type();
-            template::bind::<Self>(class);
-        }
+    fn header_button(icon: &str, action: &str, tooltip: &str) -> gtk::Button {
+        gtk::Button::builder()
+            .icon_name(icon)
+            .action_name(action)
+            .tooltip_text(tooltip)
+            .focus_on_click(false)
+            .build()
+    }
 
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
-        }
+    fn linked(widgets: [&gtk::Widget; 2]) -> gtk::Box {
+        let linked = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+        widgets.iter().for_each(|w| linked.append(*w));
+        linked
+    }
+
+    fn filter_button(label: &str) -> gtk::MenuButton {
+        gtk::MenuButton::builder().label(label).visible(false).build()
     }
 
     impl ObjectImpl for MeldWindow {
         fn constructed(&self) {
             self.parent_constructed();
             let obj = self.obj();
+            obj.set_title(Some(&tr("Oxymeld")));
+            obj.set_size_request(-1, 400);
+            let _ = self.widgets.set(self.create_widgets());
             self.add_actions();
-            obj.drag_dest_set(gtk::DestDefaults::ALL, &[], gdk::DragAction::COPY);
-            obj.drag_dest_add_uri_targets();
-            obj.connect_drag_data_received(|window, _, _, _, data, _, _| {
-                let files: Vec<_> =
-                    data.uris().iter().map(|u| Some(gio::File::for_uri(u))).collect();
-                if !files.is_empty() {
-                    guard(|| {
-                        if let Err(error) = window.open_paths(&files, false, false, false) {
-                            glib::g_warning!("oxymeld", "Cannot open dropped files: {error}");
-                        }
-                    });
+            self.connect_tabs();
+            let weak = obj.downgrade();
+            accept_files(&*obj, move |files| {
+                let Some(window) = weak.upgrade() else { return };
+                let files: Vec<_> = files.into_iter().map(Some).collect();
+                if let Err(error) = window.open_paths(&files, false, false, false) {
+                    glib::g_warning!("oxymeld", "Cannot open dropped files: {error}");
                 }
             });
-            self.window_state.bind(&*obj);
+            windowstate::bind(&*obj);
             let weak = obj.downgrade();
             self.scheduler.connect_runnable(move |_| {
                 if let Some(window) = weak.upgrade() {
@@ -158,48 +158,185 @@ mod imp {
             guard(|| self.set_up_menus());
         }
     }
-    impl ContainerImpl for MeldWindow {}
-    impl BinImpl for MeldWindow {}
-    impl WindowImpl for MeldWindow {}
-    impl ApplicationWindowImpl for MeldWindow {}
 
-    impl TemplateCallbacks for MeldWindow {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            match handler {
-                "on_delete_event" => return Some(self.on_delete_event().to_value()),
-                "on_switch_page" => self.on_switch_page(Some(args[2].get().ok()?)),
-                "after_switch_page" => {
-                    let page = self.notebook.nth_page(Some(args[2].get().ok()?));
-                    if let Some(doc) = page.and_downcast::<MeldDoc>() {
-                        doc.container_switch_in(&*self.obj());
-                    }
-                }
-                "on_open_recent" => {
-                    let uri = args[1].get::<String>().ok()?;
-                    if let Err(error) = self.obj().append_recent(&uri) {
-                        glib::g_critical!("oxymeld", "Error opening recent file {uri}: {error}");
-                    }
-                }
-                _ => unreachable!("handler {handler}"),
+    impl WindowImpl for MeldWindow {
+        fn close_request(&self) -> glib::Propagation {
+            if !self.obj().has_pages() {
+                return self.parent_close_request();
             }
-            None
+            let window = self.obj().clone();
+            spawn(async move {
+                window.close_all().await;
+            });
+            glib::Propagation::Stop
         }
     }
 
+    impl ApplicationWindowImpl for MeldWindow {}
+    impl AdwApplicationWindowImpl for MeldWindow {}
+
     impl MeldWindow {
+        pub fn widgets(&self) -> &Widgets {
+            self.widgets.get().expect("set by the constructor")
+        }
+
+        fn create_widgets(&self) -> Widgets {
+            let obj = self.obj();
+            let weak = obj.downgrade();
+            let recent = gtk::MenuButton::builder()
+                .icon_name("document-open-recent-symbolic")
+                .tooltip_text(tr("Open a recent comparison"))
+                .popover(&recent_popover(move |uri| {
+                    let result = weak.upgrade().map(|window| window.append_recent(uri));
+                    if let Some(Err(error)) = result {
+                        glib::g_critical!("oxymeld", "Error opening recent file {uri}: {error}");
+                    }
+                }))
+                .build();
+            let new_tab =
+                header_button("tab-new-symbolic", "win.new-tab", &tr("Start a new comparison"));
+            let changes = [
+                ("go-up-symbolic", "view.previous-change", tr("Go to the previous change")),
+                ("go-down-symbolic", "view.next-change", tr("Go to the next change")),
+            ]
+            .map(|(icon, action, tooltip)| header_button(icon, action, &tooltip));
+            let conflicts = [
+                (
+                    "go-top-symbolic",
+                    "view.file-previous-conflict",
+                    tr("Go to the previous conflict"),
+                ),
+                ("go-bottom-symbolic", "view.file-next-conflict", tr("Go to the next conflict")),
+            ]
+            .map(|(icon, action, tooltip)| header_button(icon, action, &tooltip));
+            let widgets = Widgets {
+                folder_filter_button: filter_button(&tr("File Filters")),
+                text_filter_button: filter_button(&tr("Text Filters")),
+                vc_filter_button: filter_button(&tr("Version Filters")),
+                gear_menu_button: gtk::MenuButton::builder()
+                    .icon_name("open-menu-symbolic")
+                    .tooltip_text(tr("Main Menu"))
+                    .build(),
+                conflict_buttons: linked([conflicts[0].upcast_ref(), conflicts[1].upcast_ref()]),
+                spinner: gtk::Spinner::builder().visible(false).build(),
+                view_toolbar: adw::Bin::new(),
+                title: adw::WindowTitle::new(&tr("Oxymeld"), ""),
+                tabs: adw::TabView::new(),
+            };
+            widgets.conflict_buttons.set_visible(false);
+            // Without those that would replace keys of the text views
+            use adw::TabViewShortcuts as Keys;
+            widgets.tabs.set_shortcuts(
+                Keys::CONTROL_TAB
+                    | Keys::CONTROL_SHIFT_TAB
+                    | Keys::CONTROL_PAGE_UP
+                    | Keys::CONTROL_PAGE_DOWN
+                    | Keys::CONTROL_SHIFT_PAGE_UP
+                    | Keys::CONTROL_SHIFT_PAGE_DOWN
+                    | Keys::ALT_DIGITS
+                    | Keys::ALT_ZERO,
+            );
+
+            let header = adw::HeaderBar::builder().title_widget(&widgets.title).build();
+            header.pack_start(&linked([new_tab.upcast_ref(), recent.upcast_ref()]));
+            header.pack_start(&linked([changes[0].upcast_ref(), changes[1].upcast_ref()]));
+            header.pack_start(&widgets.conflict_buttons);
+            header.pack_start(&widgets.view_toolbar);
+            header.pack_end(&widgets.gear_menu_button);
+            header.pack_end(&widgets.vc_filter_button);
+            header.pack_end(&widgets.folder_filter_button);
+            header.pack_end(&widgets.text_filter_button);
+            header.pack_end(&widgets.spinner);
+            let content = adw::ToolbarView::builder().content(&widgets.tabs).build();
+            content.set_top_bar_style(adw::ToolbarStyle::Raised);
+            content.add_top_bar(&header);
+            content.add_top_bar(&adw::TabBar::builder().view(&widgets.tabs).build());
+            obj.set_content(Some(&content));
+            widgets
+        }
+
+        fn connect_tabs(&self) {
+            let obj = self.obj();
+            let tabs = &self.widgets().tabs;
+            let weak = obj.downgrade();
+            tabs.connect_selected_page_notify(move |tabs| {
+                if let Some(obj) = weak.upgrade() {
+                    let page = tabs.selected_page().and_then(|p| p.child().dynamic_cast().ok());
+                    guard(|| obj.imp().on_switch_page(page));
+                }
+            });
+            let weak = obj.downgrade();
+            tabs.connect_close_page(move |tabs, page| {
+                let doc = page.child().dynamic_cast::<MeldDoc>().ok();
+                let Some(obj) = weak.upgrade() else { return glib::Propagation::Proceed };
+                let is_closed = obj.imp().closed.borrow().as_ref() == doc.as_ref();
+                tabs.close_page_finish(page, is_closed);
+                if let Some(doc) = doc.filter(|_| !is_closed) {
+                    // The tab is removed when the document says that it is closed.
+                    super::close_doc(&doc);
+                }
+                glib::Propagation::Stop
+            });
+            tabs.set_menu_model(Some(&menu(&[
+                (tr("Move _Left"), "win.move-tab-left"),
+                (tr("Move _Right"), "win.move-tab-right"),
+                (tr("_Close"), "win.close-tab"),
+            ])));
+            let weak = obj.downgrade();
+            tabs.connect_setup_menu(move |tabs, page| {
+                let Some(obj) = weak.upgrade() else { return };
+                // The page is None after the menu has been closed, when its action is still to come.
+                if let Some(page) = page {
+                    let position = tabs.page_position(page);
+                    for (name, enabled) in [
+                        ("move-tab-left", position > 0),
+                        ("move-tab-right", position + 1 < tabs.n_pages()),
+                    ] {
+                        if let Some(action) = obj.imp().action(name) {
+                            action.set_enabled(enabled);
+                        }
+                    }
+                    obj.imp().menu_page.replace(Some(page.clone()));
+                }
+            });
+        }
+
+        fn menu_page(&self) -> Option<adw::TabPage> {
+            let page = self.menu_page.take();
+            page.or_else(|| self.widgets().tabs.selected_page())
+        }
+
         fn add_actions(&self) {
             let obj = self.obj();
             let add = |name: &str, f: fn(&super::MeldWindow)| {
                 let action = gio::SimpleAction::new(name, None);
-                action.connect_activate(glib::clone!(@weak obj => move |_, _| {
-                    guard(|| f(&obj));
-                }));
+                let weak = obj.downgrade();
+                action.connect_activate(move |_, _| {
+                    if let Some(window) = weak.upgrade() {
+                        guard(|| f(&window));
+                    }
+                });
                 obj.add_action(&action);
                 action
             };
             add("close", |window| {
                 if let Some(doc) = window.current_page() {
-                    doc.implementation().on_delete_event();
+                    super::close_doc(&doc);
+                }
+            });
+            add("close-tab", |window| {
+                if let Some(page) = window.imp().menu_page() {
+                    window.imp().widgets().tabs.close_page(&page);
+                }
+            });
+            add("move-tab-left", |window| {
+                if let Some(page) = window.imp().menu_page() {
+                    window.imp().widgets().tabs.reorder_backward(&page);
+                }
+            });
+            add("move-tab-right", |window| {
+                if let Some(page) = window.imp().menu_page() {
+                    window.imp().widgets().tabs.reorder_forward(&page);
                 }
             });
             add("new-tab", |window| {
@@ -211,23 +348,27 @@ mod imp {
                 }
             });
             stop.set_enabled(false);
-
-            let off = false.to_variant();
-            let fullscreen = gio::SimpleAction::new_stateful("fullscreen", None, &off);
-            fullscreen.connect_change_state(glib::clone!(@weak obj => move |action, state| {
-                let Some(state) = state else { return };
-                let window_state = obj.window().map(|w| w.state());
-                let is_full =
-                    window_state.is_some_and(|s| s.contains(gdk::WindowState::FULLSCREEN));
-                action.set_state(state);
-                if state.get() == Some(true) && !is_full {
-                    obj.fullscreen();
-                } else if is_full {
-                    obj.unfullscreen();
+            add("gear-menu", |window| window.imp().widgets().gear_menu_button.popup());
+            add("filter-menu", |window| {
+                let w = window.imp().widgets();
+                let buttons = [&w.text_filter_button, &w.folder_filter_button, &w.vc_filter_button];
+                if let Some(button) = buttons.iter().find(|b| b.is_visible()) {
+                    button.popup();
                 }
-            }));
+            });
+
+            let fullscreen =
+                gio::SimpleAction::new_stateful("fullscreen", None, &false.to_variant());
+            let weak = obj.downgrade();
+            fullscreen.connect_change_state(move |_, state| {
+                if let (Some(window), Some(state)) = (weak.upgrade(), state) {
+                    window.set_fullscreened(state.get() == Some(true));
+                }
+            });
             obj.add_action(&fullscreen);
-            obj.add_action(&gio::SimpleAction::new_stateful("gear-menu", None, &off));
+            obj.connect_fullscreened_notify(move |window| {
+                fullscreen.set_state(&window.is_fullscreen().to_variant());
+            });
         }
 
         fn action(&self, name: &str) -> Option<gio::SimpleAction> {
@@ -236,15 +377,14 @@ mod imp {
 
         fn set_up_menus(&self) {
             let Some(app) = self.obj().application() else { return };
+            let widgets = self.widgets();
             for (id, button) in [
-                ("gear-menu", &self.gear_menu_button),
-                ("text-filter-menu", &self.text_filter_button),
-                ("folder-status-filter-menu", &self.folder_filter_button),
-                ("vc-status-filter-menu", &self.vc_filter_button),
+                ("gear-menu", &widgets.gear_menu_button),
+                ("text-filter-menu", &widgets.text_filter_button),
+                ("folder-status-filter-menu", &widgets.folder_filter_button),
+                ("vc-status-filter-menu", &widgets.vc_filter_button),
             ] {
-                if let Some(menu) = app.menu_by_id(id) {
-                    button.set_popover(Some(&gtk::Popover::from_model(Some(&**button), &menu)));
-                }
+                button.set_menu_model(app.menu_by_id(id).as_ref());
             }
             self.update_filters("text-filters");
             self.update_filters("filename-filters");
@@ -261,9 +401,6 @@ mod imp {
                     })
                 });
                 self.settings_handlers.borrow_mut().extend(handlers);
-            }
-            if let Some(menu) = app.menu_by_id("gear-menu") {
-                extract_accels_from_menu(&menu, &app);
             }
         }
 
@@ -293,8 +430,8 @@ mod imp {
             // The spinner would cause a lot of traffic with X11 forwarding.
             let has = |name| std::env::var_os(name).is_some_and(|v| !v.is_empty());
             if !(has("DISPLAY") && has("SSH_CONNECTION")) {
-                self.spinner.show();
-                self.spinner.start();
+                self.widgets().spinner.set_visible(true);
+                self.widgets().spinner.start();
             }
             if let Some(stop) = self.action("stop") {
                 stop.set_enabled(true);
@@ -306,13 +443,11 @@ mod imp {
         fn start_idle(&self) {
             // Below events and drawing, but above measuring lines (GTK_TEXT_VIEW_PRIORITY_VALIDATE)
             let urgent: glib::Priority = unsafe { glib::translate::from_glib(122) };
-            let is_urgent = |page: &gtk::Widget| {
-                let doc = page.dynamic_cast_ref::<MeldDoc>().map(|d| d.implementation());
-                doc.filter(|d| d.is_urgent())
-                    .and_then(|d| d.base())
-                    .is_some_and(|b| b.scheduler.tasks_pending())
+            let is_urgent = |doc: &MeldDoc| {
+                let doc = doc.implementation();
+                doc.is_urgent() && doc.base().is_some_and(|b| b.scheduler.tasks_pending())
             };
-            let is_urgent = self.notebook.children().iter().any(is_urgent);
+            let is_urgent = self.obj().pages().iter().any(is_urgent);
             let priority = if is_urgent { urgent } else { glib::Priority::DEFAULT_IDLE };
             if self.idle.borrow().as_ref().is_some_and(|(_, current)| *current == priority) {
                 return;
@@ -329,15 +464,16 @@ mod imp {
 
         fn on_idle(&self) -> glib::ControlFlow {
             if let Step::Status(text) = self.scheduler.iteration() {
-                self.spinner.set_tooltip_text(Some(&text));
+                self.widgets().spinner.set_tooltip_text(Some(&text));
             }
             if self.scheduler.tasks_pending() {
                 self.start_idle();
                 return glib::ControlFlow::Continue;
             }
-            self.spinner.stop();
-            self.spinner.hide();
-            self.spinner.set_tooltip_text(Some(""));
+            let spinner = &self.widgets().spinner;
+            spinner.stop();
+            spinner.set_visible(false);
+            spinner.set_tooltip_text(None);
             self.idle.replace(None);
             // When the window is being closed, the actions may be gone already.
             if let Some(stop) = self.action("stop") {
@@ -346,130 +482,144 @@ mod imp {
             glib::ControlFlow::Break
         }
 
-        /// Returns whether the window has to stay open.
-        fn on_delete_event(&self) -> bool {
+        /// Ask all tabs to close.  Returns whether they have done so.
+        pub async fn close_pages(&self) -> bool {
             // From right to left, so that a version control tab at the far left, which has opened
             // the others, is closed last.
-            let mut responses = Vec::new();
-            for page in self.notebook.children().iter().rev() {
-                self.notebook.set_current_page(self.notebook.page_num(page));
-                if let Some(doc) = page.dynamic_cast_ref::<MeldDoc>() {
-                    responses.push(doc.implementation().on_delete_event());
-                }
+            let mut results = Vec::new();
+            for page in self.obj().pages().iter().rev() {
+                self.obj().show_page(page);
+                results.push(page.implementation().on_delete_event().await);
             }
-            let cancelled = responses.contains(&gtk::ResponseType::Cancel);
-            let saving = responses.contains(&gtk::ResponseType::Apply);
+            let cancelled = results.contains(&CloseResult::Cancelled);
+            let saving = results.contains(&CloseResult::Saving);
             // If tabs are only being saved, the window is closed when that is done.
-            self.should_close.set(saving && !cancelled);
-            cancelled || saving || self.obj().has_pages()
+            self.should_close.set(saving && !cancelled && self.obj().has_pages());
+            !self.obj().has_pages()
         }
 
-        /// `which` is None if the last page has been removed.
-        fn on_switch_page(&self, which: Option<u32>) {
-            if let Some(old) = self.obj().current_page() {
-                old.container_switch_out(&*self.obj());
+        pub async fn close_all(&self) -> bool {
+            if self.is_closing.replace(true) {
+                return false;
             }
-            let new = which.and_then(|i| self.notebook.nth_page(Some(i)));
-            let new = new.and_downcast::<MeldDoc>();
+            let is_closed = self.close_pages().await;
+            self.is_closing.set(false);
+            is_closed
+        }
+
+        /// `new` is None if the last page has been removed.
+        fn on_switch_page(&self, new: Option<MeldDoc>) {
+            let obj = self.obj();
+            let old = self.current.replace(new.clone());
+            if old == new {
+                return;
+            }
+            if let Some(old) = old {
+                old.container_switch_out(&*obj);
+            }
             if let Some(close) = self.action("close") {
                 close.set_enabled(new.is_some());
             }
             if let Some(base) = new.as_ref().and_then(|d| d.implementation().base()) {
                 self.scheduler.add_scheduler_task(&base.scheduler);
             }
-            for child in self.view_toolbar.children() {
-                self.view_toolbar.remove(&child);
-            }
-            if let Some(toolbar) = new.and_then(|d| d.implementation().toolbar_actions()) {
-                self.view_toolbar.add(&toolbar);
+            let toolbar = new.as_ref().and_then(|d| d.implementation().toolbar_actions());
+            self.widgets().view_toolbar.set_child(toolbar.as_ref());
+            self.update_title();
+            if let Some(new) = new {
+                new.container_switch_in(&*obj);
             }
         }
 
-        pub fn page_removed(&self, page: &MeldDoc) {
+        fn update_title(&self) {
+            let widgets = self.widgets();
+            let page = widgets.tabs.selected_page().map(|p| p.title()).filter(|t| !t.is_empty());
+            let title = page.map_or_else(|| tr("Oxymeld"), String::from);
+            widgets.title.set_title(&title);
+            self.obj().set_title(Some(&title));
+        }
+
+        pub fn set_page_label(&self, doc: &MeldDoc, text: &str, tooltip: Option<&str>) {
+            let page = self.widgets().tabs.page(doc);
+            page.set_title(text);
+            page.set_tooltip(&glib::markup_escape_text(tooltip.unwrap_or(text)));
+            self.update_title();
+        }
+
+        fn page_removed(&self, page: &MeldDoc) {
             let obj = self.obj();
+            if !obj.pages().contains(page) {
+                return;
+            }
             if let Some(base) = page.implementation().base() {
                 self.scheduler.remove_scheduler(&base.scheduler);
             }
-            let number = self.notebook.page_num(page);
-            if self.notebook.current_page() == number {
-                page.container_switch_out(&*obj);
-            }
-            self.notebook.remove_page(number);
-            // There is no switch-page signal for removing the last page.
+            let tabs = &self.widgets().tabs;
+            self.closed.replace(Some(page.clone()));
+            tabs.close_page(&tabs.page(page));
+            self.closed.take();
             if !obj.has_pages() {
                 self.on_switch_page(None);
                 if self.should_close.get() {
-                    obj.request_close();
+                    obj.destroy();
                 }
             }
         }
 
         pub fn append_page(&self, page: &MeldDoc) {
             let obj = self.obj();
-            let weak = page.downgrade();
-            let label = NotebookLabel::new("", move || {
-                if let Some(page) = weak.upgrade() {
-                    page.implementation().on_delete_event();
-                }
-            });
-            self.notebook.append_page(page, Some(&label));
-            self.notebook.child_set_property(page, "tab-expand", &true);
-
             // Only switch to the new page from a page that opens others, or to choose files.
             // Otherwise opening several comparisons would show one after the other.
-            let current = obj.current_page();
-            if current.is_some_and(|c| c.is::<DirDiff>() || c.is::<VcView>())
-                || page.is::<NewDiffTab>()
-            {
-                self.notebook.set_current_page(self.notebook.page_num(page));
+            let is_shown = page.is::<NewDiffTab>()
+                || obj.current_page().is_some_and(|c| c.is::<DirDiff>() || c.is::<VcView>());
+            let tab = self.widgets().tabs.append(page);
+            if is_shown {
+                self.widgets().tabs.set_selected_page(&tab);
             }
             if let Some(base) = page.implementation().base() {
                 self.scheduler.add_scheduler(&base.scheduler);
             }
-            page.connect_local(
-                "file-changed",
-                false,
-                glib::clone!(@weak obj => @default-return None, move |args| {
-                    let source = args[0].get::<MeldDoc>().ok()?;
-                    let path = args[1].get::<String>().ok()?;
-                    for page in obj.imp().notebook.children() {
-                        let page = page.downcast::<MeldDoc>().ok().filter(|p| *p != source);
-                        if let Some(page) = page {
-                            page.implementation().on_file_changed(&path);
-                        }
-                    }
-                    None
-                }),
-            );
-            page.connect_local(
-                "tab-state-changed",
-                false,
-                glib::clone!(@weak obj => @default-return None, move |args| {
-                    // Do not close the window if one of the tabs has not been closed.
-                    if args[1].get::<i32>().ok()? == ComparisonState::Closing as i32 {
-                        obj.imp().should_close.set(false);
-                    }
-                    None
-                }),
-            );
-            page.connect_local(
-                "close",
-                false,
-                glib::clone!(@weak obj => @default-return None, move |args| {
-                    obj.imp().page_removed(&args[0].get().ok()?);
-                    None
-                }),
-            );
+            let weak = obj.downgrade();
+            page.connect_local("label-changed", false, move |args| {
+                let window = weak.upgrade()?;
+                let page = args[0].get::<MeldDoc>().ok()?;
+                let text = args[1].get::<Option<String>>().ok()?.unwrap_or_default();
+                let tooltip = args[2].get::<Option<String>>().ok()?;
+                window.imp().set_page_label(&page, &text, tooltip.as_deref());
+                None
+            });
+            let weak = obj.downgrade();
+            page.connect_local("file-changed", false, move |args| {
+                let source = args[0].get::<MeldDoc>().ok()?;
+                let path = args[1].get::<String>().ok()?;
+                for page in weak.upgrade()?.pages().iter().filter(|p| **p != source) {
+                    page.implementation().on_file_changed(&path);
+                }
+                None
+            });
+            let weak = obj.downgrade();
+            page.connect_local("tab-state-changed", false, move |args| {
+                // Do not close the window if one of the tabs has not been closed.
+                if args[1].get::<i32>().ok()? == ComparisonState::Closing as i32 {
+                    weak.upgrade()?.imp().should_close.set(false);
+                }
+                None
+            });
+            let weak = obj.downgrade();
+            page.connect_local("close", false, move |args| {
+                weak.upgrade()?.imp().page_removed(&args[0].get().ok()?);
+                None
+            });
             obj.connect_create_diff(page);
-            self.notebook.set_tab_reorderable(page, true);
         }
     }
 }
 
 glib::wrapper! {
     pub struct MeldWindow(ObjectSubclass<imp::MeldWindow>)
-        @extends gtk::ApplicationWindow, gtk::Window, gtk::Bin, gtk::Container, gtk::Widget,
-        @implements gio::ActionGroup, gio::ActionMap, gtk::Buildable;
+        @extends adw::ApplicationWindow, gtk::ApplicationWindow, gtk::Window, gtk::Widget,
+        @implements gio::ActionGroup, gio::ActionMap, gtk::Accessible, gtk::Buildable,
+            gtk::ConstraintTarget, gtk::Native, gtk::Root, gtk::ShortcutManager;
 }
 
 impl Default for MeldWindow {
@@ -478,47 +628,57 @@ impl Default for MeldWindow {
     }
 }
 
+/// Close a tab, after asking the user if necessary.
+fn close_doc(doc: &MeldDoc) {
+    let doc = doc.clone();
+    spawn(async move {
+        doc.implementation().on_delete_event().await;
+    });
+}
+
 impl DocWindow for MeldWindow {
     fn widget(&self) -> gtk::Widget {
         self.clone().upcast()
     }
 
     fn set_filter_visibility(&self, text: bool, folder: bool, vc: bool) {
-        self.imp().text_filter_button.set_visible(text);
-        self.imp().folder_filter_button.set_visible(folder);
-        self.imp().vc_filter_button.set_visible(vc);
+        self.imp().widgets().text_filter_button.set_visible(text);
+        self.imp().widgets().folder_filter_button.set_visible(folder);
+        self.imp().widgets().vc_filter_button.set_visible(vc);
     }
 
     fn set_conflict_visibility(&self, visible: bool) {
-        self.imp().next_conflict_button.set_visible(visible);
-        self.imp().previous_conflict_button.set_visible(visible);
+        self.imp().widgets().conflict_buttons.set_visible(visible);
     }
 }
 
 impl MeldWindow {
     pub fn has_pages(&self) -> bool {
-        self.imp().notebook.n_pages() > 0
+        self.imp().widgets().tabs.n_pages() > 0
+    }
+
+    /// The pages from left to right
+    pub fn pages(&self) -> Vec<MeldDoc> {
+        let tabs = &self.imp().widgets().tabs;
+        (0..tabs.n_pages()).filter_map(|i| tabs.nth_page(i).child().dynamic_cast().ok()).collect()
     }
 
     pub fn current_page(&self) -> Option<MeldDoc> {
-        let notebook = &self.imp().notebook;
-        notebook.nth_page(Some(notebook.current_page()?)).and_downcast()
+        self.imp().widgets().tabs.selected_page()?.child().dynamic_cast().ok()
     }
 
     pub fn show_page(&self, page: &impl IsA<gtk::Widget>) {
-        let notebook = &self.imp().notebook;
-        notebook.set_current_page(notebook.page_num(page));
+        let tabs = &self.imp().widgets().tabs;
+        tabs.set_selected_page(&tabs.page(page));
     }
 
     /// Close the window as the user would.  Returns whether it has been closed.
-    pub fn request_close(&self) -> bool {
-        let event = gdk::Event::new(gdk::EventType::Delete);
-        let closed = !self.emit_by_name::<bool>("delete-event", &[&event]);
-        if closed {
-            // Nothing uses the window after this, as for one closed by the window manager.
-            unsafe { self.destroy() };
+    pub async fn close_all(&self) -> bool {
+        let is_closed = self.imp().close_all().await;
+        if is_closed {
+            self.destroy();
         }
-        closed
+        is_closed
     }
 
     fn connect_create_diff(&self, doc: &impl IsA<MeldDoc>) {
@@ -544,10 +704,10 @@ impl MeldWindow {
     pub fn append_new_comparison(&self) -> NewDiffTab {
         let tab = NewDiffTab::new(self);
         self.imp().append_page(tab.upcast_ref());
-        self.imp().notebook.on_label_changed(tab.upcast_ref(), &tr("New comparison"), None);
+        self.imp().set_page_label(tab.upcast_ref(), &tr("New comparison"), None);
         let weak = self.downgrade();
         tab.connect_local("diff-created", false, move |args| {
-            args[0].get::<MeldDoc>().ok()?.implementation().on_delete_event();
+            close_doc(&args[0].get::<MeldDoc>().ok()?);
             weak.upgrade()?.show_page(&args[1].get::<MeldDoc>().ok()?);
             None
         });
@@ -580,7 +740,7 @@ impl MeldWindow {
     pub fn append_filediff(
         &self,
         files: &[Option<gio::File>],
-        encodings: &[Option<sourceview4::Encoding>],
+        encodings: &[Option<sourceview5::Encoding>],
         merge_output: Option<&gio::File>,
         meta: Option<Meta>,
     ) -> MeldDoc {

@@ -18,43 +18,28 @@
 
 //! The button to choose another file for a pane; a port of `meld/ui/filebutton.py`.
 
+use crate::iohelpers::choose;
+use crate::misc::spawn;
 use glib::subclass::Signal;
 use glib::Properties;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gio, glib, FileChooserAction};
+use gtk::{gio, glib};
+use oxymeld_core::i18n::tr;
 use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 
 mod imp {
     use super::*;
 
-    #[derive(Properties)]
+    #[derive(Default, Properties)]
     #[properties(wrapper_type = super::MeldFileButton)]
     pub struct MeldFileButton {
         /// The file chosen last
         #[property(get, set, nullable)]
         file: RefCell<Option<gio::File>>,
-        #[property(get, construct_only)]
-        pane: Cell<i32>,
-        #[property(name = "action", get, construct_only, builder(FileChooserAction::Open))]
-        chooser_action: Cell<FileChooserAction>,
-        #[property(get, construct_only, default = true)]
-        local_only: Cell<bool>,
-        #[property(get, construct_only)]
-        dialog_label: RefCell<String>,
-    }
-
-    impl Default for MeldFileButton {
-        fn default() -> Self {
-            MeldFileButton {
-                file: RefCell::default(),
-                pane: Cell::default(),
-                chooser_action: Cell::new(FileChooserAction::Open),
-                local_only: Cell::new(true),
-                dialog_label: RefCell::default(),
-            }
-        }
+        /// Whether to choose a folder
+        pub is_folder: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -62,10 +47,6 @@ mod imp {
         const NAME: &'static str = "MeldFileButton";
         type Type = super::MeldFileButton;
         type ParentType = gtk::Button;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-        }
     }
 
     #[glib::derived_properties]
@@ -73,58 +54,54 @@ mod imp {
         fn signals() -> &'static [Signal] {
             static SIGNALS: OnceLock<Vec<Signal>> = OnceLock::new();
             SIGNALS.get_or_init(|| {
-                vec![Signal::builder("file-selected")
-                    .run_first()
-                    .param_types([i32::static_type(), gio::File::static_type()])
-                    .build()]
+                let signal = Signal::builder("file-selected").run_first();
+                vec![signal.param_types([gio::File::static_type()]).build()]
             })
         }
     }
 
-    impl WidgetImpl for MeldFileButton {
-        fn realize(&self) {
-            self.parent_realize();
-            let icon = match self.chooser_action.get() {
-                FileChooserAction::SelectFolder => "folder-open-symbolic",
-                _ => "document-open-symbolic",
-            };
-            let image = gtk::Image::from_icon_name(Some(icon), gtk::IconSize::Button);
-            self.obj().set_image(Some(&image));
-        }
-    }
-
-    impl ContainerImpl for MeldFileButton {}
-    impl BinImpl for MeldFileButton {}
+    impl WidgetImpl for MeldFileButton {}
 
     impl ButtonImpl for MeldFileButton {
         fn clicked(&self) {
-            let obj = self.obj();
-            let dialog = gtk::FileChooserNative::new(
-                Some(&self.dialog_label.borrow()),
-                obj.toplevel().and_downcast_ref::<gtk::Window>(),
-                self.chooser_action.get(),
-                None,
-                None,
-            );
-            dialog.set_local_only(self.local_only.get());
-            if let Some(file) = obj.file().filter(|f| f.path().is_some()) {
-                // An error means that the dialog starts elsewhere.
-                let _ = dialog.set_file(&file);
-            }
-            let response = dialog.run();
-            let file = dialog.file();
-            dialog.destroy();
-            let Some(file) = file.filter(|_| response == gtk::ResponseType::Accept) else {
-                return;
-            };
-            obj.set_file(Some(&file));
-            obj.emit_by_name::<()>("file-selected", &[&self.pane.get(), &file]);
+            let obj = self.obj().clone();
+            spawn(async move {
+                let is_folder = obj.imp().is_folder.get();
+                let title = if is_folder { tr("Select Folder") } else { tr("Select File") };
+                if let Some(file) = choose(&title, is_folder, obj.file().as_ref(), &obj).await {
+                    obj.set_file(Some(&file));
+                    obj.emit_by_name::<()>("file-selected", &[&file]);
+                }
+            });
         }
     }
 }
 
 glib::wrapper! {
     pub struct MeldFileButton(ObjectSubclass<imp::MeldFileButton>)
-        @extends gtk::Button, gtk::Bin, gtk::Container, gtk::Widget,
-        @implements gtk::Actionable, gtk::Buildable;
+        @extends gtk::Button, gtk::Widget,
+        @implements gtk::Accessible, gtk::Actionable, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl MeldFileButton {
+    pub fn new(is_folder: bool) -> Self {
+        let button: Self = glib::Object::new();
+        button.imp().is_folder.set(is_folder);
+        let (icon, tooltip) = if is_folder {
+            ("folder-open-symbolic", tr("Open folder in this pane"))
+        } else {
+            ("document-open-symbolic", tr("Open file in this pane"))
+        };
+        button.set_icon_name(icon);
+        button.set_tooltip_text(Some(&tooltip));
+        button
+    }
+
+    pub fn connect_file_selected(&self, f: impl Fn(&gio::File) + 'static) {
+        self.connect_local("file-selected", false, move |args| {
+            let file = args[1].get::<gio::File>().ok()?;
+            crate::misc::guard(|| f(&file));
+            None
+        });
+    }
 }

@@ -19,8 +19,9 @@
 
 //! The bar below a text pane; a port of `meld/ui/statusbar.py`.
 
+use crate::misc::guard;
 use crate::ui::bufferselectors::{
-    encoding_label, language_label, EncodingSelector, SourceLangSelector,
+    encoding_chooser, encoding_label, language_chooser, language_label,
 };
 use glib::subclass::Signal;
 use glib::Properties;
@@ -28,104 +29,34 @@ use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use gtk::{gio, glib, pango};
 use oxymeld_core::i18n::tr;
-use sourceview4::{Encoding, Language};
+use sourceview5::{Encoding, Language};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::sync::OnceLock;
 
-const BUTTON_STYLE: &[u8] = b"
-    * {
-      padding: 1px 8px 2px 4px;
-      border: 0;
-      outline-width: 0;
-    }
-    ";
-
-mod button_imp {
-    use super::*;
-
-    #[derive(Default)]
-    pub struct MeldStatusMenuButton {
-        pub label: OnceCell<gtk::Label>,
-    }
-
-    #[glib::object_subclass]
-    impl ObjectSubclass for MeldStatusMenuButton {
-        const NAME: &'static str = "MeldStatusMenuButton";
-        type Type = super::MeldStatusMenuButton;
-        type ParentType = gtk::MenuButton;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-        }
-    }
-
-    impl ObjectImpl for MeldStatusMenuButton {
-        fn constructed(&self) {
-            self.parent_constructed();
-            let obj = self.obj();
-            let provider = gtk::CssProvider::new();
-            if let Err(error) = provider.load_from_data(BUTTON_STYLE) {
-                glib::g_critical!("oxymeld", "Invalid style: {error}");
-            }
-            let context = obj.style_context();
-            context.add_provider(&provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-            context.add_class("flat");
-
-            let label = gtk::Label::new(None);
-            label.set_single_line_mode(true);
-            label.set_halign(gtk::Align::Start);
-            label.set_valign(gtk::Align::Baseline);
-            label.set_xalign(1.0);
-            label.set_ellipsize(pango::EllipsizeMode::End);
-            let arrow =
-                gtk::Image::from_icon_name(Some("pan-down-symbolic"), gtk::IconSize::SmallToolbar);
-            arrow.set_valign(gtk::Align::Baseline);
-            let content = gtk::Box::new(gtk::Orientation::Horizontal, 3);
-            content.add(&label);
-            content.add(&arrow);
-            content.show_all();
-            if let Some(old) = obj.child() {
-                obj.remove(&old);
-            }
-            obj.add(&content);
-            let _ = self.label.set(label);
-        }
-    }
-
-    impl WidgetImpl for MeldStatusMenuButton {}
-    impl ContainerImpl for MeldStatusMenuButton {}
-    impl BinImpl for MeldStatusMenuButton {}
-    impl ButtonImpl for MeldStatusMenuButton {}
-    impl ToggleButtonImpl for MeldStatusMenuButton {}
-    impl MenuButtonImpl for MeldStatusMenuButton {}
+/// A small button.  It has no arrow, because three panes leave little room.
+fn menu_button(popover: &impl IsA<gtk::Popover>) -> (gtk::MenuButton, gtk::Label) {
+    let label = gtk::Label::builder()
+        .single_line_mode(true)
+        .xalign(1.0)
+        .ellipsize(pango::EllipsizeMode::End)
+        .build();
+    popover.set_position(gtk::PositionType::Top);
+    let button = gtk::MenuButton::builder()
+        .child(&label)
+        .popover(popover)
+        .direction(gtk::ArrowType::Up)
+        .has_frame(false)
+        .build();
+    (button, label)
 }
 
-glib::wrapper! {
-    /// A small button with an arrow
-    pub struct MeldStatusMenuButton(ObjectSubclass<button_imp::MeldStatusMenuButton>)
-        @extends gtk::MenuButton, gtk::ToggleButton, gtk::Button, gtk::Bin, gtk::Container,
-            gtk::Widget,
-        @implements gtk::Actionable, gtk::Buildable;
-}
-
-impl MeldStatusMenuButton {
-    fn with_popover(popover: &gtk::Popover) -> Self {
-        let button: Self = glib::Object::new();
-        popover.set_position(gtk::PositionType::Top);
-        button.set_popover(Some(popover));
-        button.show();
-        button
-    }
-
-    fn label_widget(&self) -> &gtk::Label {
-        self.imp().label.get().expect("set by the constructor")
-    }
-
-    fn set_markup(&self, markup: &str) {
-        if self.label_widget().text() != markup {
-            self.label_widget().set_markup(markup);
-        }
-    }
+/// A short text for line and column, which are counted from 0
+fn cursor_label((line, column): (i32, i32)) -> String {
+    tr("Ln {line}, Col {column}").replacen("{line}", &(line + 1).to_string(), 1).replacen(
+        "{column}",
+        &(column + 1).to_string(),
+        1,
+    )
 }
 
 mod imp {
@@ -140,18 +71,14 @@ mod imp {
         source_encoding: RefCell<Option<Encoding>>,
         #[property(get, set, nullable)]
         source_language: RefCell<Option<Language>>,
-        pub line_button: OnceCell<MeldStatusMenuButton>,
+        pub line_button: OnceCell<(gtk::MenuButton, gtk::Label)>,
     }
 
     #[glib::object_subclass]
     impl ObjectSubclass for MeldStatusBar {
         const NAME: &'static str = "MeldStatusBar";
         type Type = super::MeldStatusBar;
-        type ParentType = gtk::Statusbar;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-        }
+        type ParentType = gtk::Box;
     }
 
     #[glib::derived_properties]
@@ -174,76 +101,50 @@ mod imp {
 
         fn constructed(&self) {
             self.parent_constructed();
-            self.source_encoding.replace(Encoding::utf8());
+            self.source_encoding.replace(Some(Encoding::utf8()));
             let obj = self.obj();
-            obj.set_margin(0);
-            obj.set_spacing(6);
-            let Some(area) = obj.message_area().and_downcast::<gtk::Box>() else { return };
-            area.set_spacing(6);
-            if let Some(label) = area.children().into_iter().next().and_downcast::<gtk::Label>() {
-                label.set_ellipsize(pango::EllipsizeMode::None);
-                area.remove(&label);
-                area.pack_end(&label, false, true, 0);
-            }
-        }
-    }
-
-    impl WidgetImpl for MeldStatusBar {
-        fn realize(&self) {
-            self.parent_realize();
-            if self.line_button.get().is_some() {
-                return;
-            }
-            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            self.obj().pack_end(&content, false, true, 0);
+            obj.add_css_class("meld-status-bar");
+            obj.set_spacing(3);
+            obj.append(&gtk::Box::builder().hexpand(true).build());
+            obj.append(&display_menu());
+            obj.append(&self.encoding_selector());
+            obj.append(&self.highlighting_selector());
             let line_button = self.line_display();
-            content.pack_end(&line_button, false, true, 0);
+            obj.append(&line_button.0);
             let _ = self.line_button.set(line_button);
-            content.pack_end(&self.highlighting_selector(), false, true, 0);
-            content.pack_end(&self.encoding_selector(), false, true, 0);
-            content.pack_end(&display_menu(), false, true, 0);
-            content.show_all();
-            // Of a comparison that was loaded in a hidden tab; the original shows nothing.
-            if let Some((line, column)) = self.cursor_position.get() {
-                self.obj().set_cursor_position(line, column);
-            }
         }
     }
 
-    impl ContainerImpl for MeldStatusBar {}
+    impl WidgetImpl for MeldStatusBar {}
     impl BoxImpl for MeldStatusBar {}
-    crate::subclassable!(MeldStatusBar: gtk::Statusbar);
 
     /// Settings of the views, such as text wrapping
-    fn display_menu() -> MeldStatusMenuButton {
-        let builder =
-            gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/statusbar-menu.ui");
-        let popover = gtk::Popover::new(None::<&gtk::Widget>);
-        if let Some(menu) = builder.object::<gio::Menu>("statusbar-menu") {
-            popover.bind_model(Some(&menu), Some("view-local"));
+    fn display_menu() -> gtk::MenuButton {
+        let menu = gio::Menu::new();
+        for (label, action) in [
+            (tr("Show line numbers"), "view-local.show-line-numbers"),
+            (tr("Show whitespace"), "view-local.draw-spaces-bool"),
+            (tr("Highlight current line"), "view-local.highlight-current-line-local"),
+            (tr("Text wrapping"), "view-local.wrap-mode-bool"),
+        ] {
+            menu.append(Some(&label), Some(action));
         }
-        let button = MeldStatusMenuButton::with_popover(&popover);
+        let (button, label) = menu_button(&gtk::PopoverMenu::from_model(Some(&menu)));
         // TRANSLATORS: This is the status bar label for a group of settings,
         // such as text wrapping, show line numbers, whitespace, etc.
-        button.set_markup(&tr("Display"));
+        label.set_text(&tr("Display"));
         button
     }
 
     impl MeldStatusBar {
-        fn line_display(&self) -> MeldStatusMenuButton {
-            let entry = gtk::Entry::new();
-            entry.set_tooltip_text(Some(&tr("Line you want to move the cursor to")));
-            let icon = gtk::EntryIconPosition::Primary;
-            entry.set_icon_from_icon_name(icon, Some("go-jump-symbolic"));
-            entry.set_icon_activatable(icon, false);
-            entry.set_input_purpose(gtk::InputPurpose::Digits);
-
-            let grid = gtk::Grid::new();
-            grid.set_border_width(6);
-            grid.add(&entry);
-            grid.show_all();
-            let popover = gtk::Popover::new(None::<&gtk::Widget>);
-            popover.add(&grid);
+        fn line_display(&self) -> (gtk::MenuButton, gtk::Label) {
+            let entry = gtk::Entry::builder()
+                .tooltip_text(tr("Line you want to move the cursor to"))
+                .primary_icon_name("go-jump-symbolic")
+                .primary_icon_activatable(false)
+                .input_purpose(gtk::InputPurpose::Digits)
+                .build();
+            let popover = gtk::Popover::builder().child(&entry).build();
 
             let weak = self.obj().downgrade();
             // Lines are counted from 1 for the user, and from 0 in the program.
@@ -253,116 +154,106 @@ mod imp {
                     obj.emit_by_name::<()>("go-to-line", &[&(line - 1).max(0)]);
                 }
             };
-            let weak = self.obj().downgrade();
-            entry.connect_map(move |entry| {
-                let position = weak.upgrade().and_then(|o| o.imp().cursor_position.get());
-                if let Some((line, _)) = position {
+            let weak = (self.obj().downgrade(), entry.downgrade());
+            popover.connect_show(move |_| {
+                let (Some(obj), Some(entry)) = (weak.0.upgrade(), weak.1.upgrade()) else { return };
+                if let Some((line, _)) = obj.imp().cursor_position.get() {
                     entry.set_text(&(line + 1).to_string());
                 }
+                entry.grab_focus();
             });
-            entry.connect_insert_text(|entry, text, _| {
-                if !text.chars().all(char::is_numeric) {
-                    entry.stop_signal_emission_by_name("insert-text");
-                }
+            // GtkEntry passes changes on to the widget inside of it.
+            if let Some(text) = entry.delegate() {
+                text.connect_insert_text(|text, new, _| {
+                    if !new.chars().all(char::is_numeric) {
+                        text.stop_signal_emission_by_name("insert-text");
+                    }
+                });
+            }
+            let go = go_to_line.clone();
+            entry.connect_changed(move |entry| {
+                guard(|| go(entry));
             });
-            entry.connect_changed(glib::clone!(@strong go_to_line => move |e| go_to_line(e)));
             let weak = popover.downgrade();
             entry.connect_activate(move |entry| {
-                go_to_line(entry);
+                guard(|| go_to_line(entry));
                 if let Some(popover) = weak.upgrade() {
                     popover.popdown();
                 }
             });
 
-            let button = MeldStatusMenuButton::with_popover(&popover);
+            let (button, label) = menu_button(&popover);
             // A fixed width, so that other widgets do not move with the cursor.
             let width = cursor_label((1000, 100)).chars().count() as i32 - 2;
-            button.label_widget().set_width_chars(width);
-            button
+            label.set_width_chars(width);
+            (button, label)
         }
 
-        fn encoding_selector(&self) -> MeldStatusMenuButton {
-            let selector: EncodingSelector = glib::Object::new();
-            let popover = gtk::Popover::new(None::<&gtk::Widget>);
-            popover.add(&selector);
-            let (obj, pop) = (self.obj().downgrade(), popover.downgrade());
-            selector.connect_selected(move |encoding| {
-                let (Some(obj), Some(popover)) = (obj.upgrade(), pop.upgrade()) else { return };
-                obj.emit_by_name::<()>("encoding-changed", &[&encoding]);
-                popover.hide();
-            });
-            let obj = self.obj().downgrade();
-            selector.connect_map(move |selector| {
-                let encoding = obj.upgrade().and_then(|o| o.source_encoding());
-                selector.select_value(encoding.as_ref());
-            });
-            let button = MeldStatusMenuButton::with_popover(&popover);
-            button.set_markup(&encoding_label(self.source_encoding.borrow().as_ref()));
-            let weak = button.downgrade();
-            self.obj().connect_source_encoding_notify(move |obj| {
-                if let Some(button) = weak.upgrade() {
-                    button.set_markup(&encoding_label(obj.source_encoding().as_ref()));
-                }
+        fn encoding_selector(&self) -> gtk::MenuButton {
+            let obj = self.obj();
+            let weak = (obj.downgrade(), obj.downgrade());
+            let popover = encoding_chooser(
+                move || weak.0.upgrade()?.source_encoding(),
+                move |encoding| {
+                    if let Some(obj) = weak.1.upgrade() {
+                        obj.emit_by_name::<()>("encoding-changed", &[&encoding]);
+                    }
+                },
+            );
+            let (button, label) = menu_button(&popover);
+            label.set_text(&encoding_label(self.source_encoding.borrow().as_ref()));
+            obj.connect_source_encoding_notify(move |obj| {
+                label.set_text(&encoding_label(obj.source_encoding().as_ref()));
             });
             button
         }
 
-        fn highlighting_selector(&self) -> MeldStatusMenuButton {
-            let selector: SourceLangSelector = glib::Object::new();
-            let popover = gtk::Popover::new(None::<&gtk::Widget>);
-            popover.add(&selector);
-            let (obj, pop) = (self.obj().downgrade(), popover.downgrade());
-            selector.connect_selected(move |language| {
-                let (Some(obj), Some(popover)) = (obj.upgrade(), pop.upgrade()) else { return };
-                // Unlike the other values, this one is bound in both directions.
-                obj.set_source_language(language);
-                popover.hide();
-            });
-            let obj = self.obj().downgrade();
-            selector.connect_map(move |selector| {
-                let language = obj.upgrade().and_then(|o| o.source_language());
-                selector.select_value(language.as_ref());
-            });
-            let button = MeldStatusMenuButton::with_popover(&popover);
-            button.set_markup(&language_label(self.source_language.borrow().as_ref()));
-            let weak = button.downgrade();
-            self.obj().connect_source_language_notify(move |obj| {
-                if let Some(button) = weak.upgrade() {
-                    button.set_markup(&language_label(obj.source_language().as_ref()));
-                }
+        fn highlighting_selector(&self) -> gtk::MenuButton {
+            let obj = self.obj();
+            let weak = (obj.downgrade(), obj.downgrade());
+            let popover = language_chooser(
+                move || weak.0.upgrade()?.source_language(),
+                move |language| {
+                    // Unlike the other values, this one is bound in both directions.
+                    if let Some(obj) = weak.1.upgrade() {
+                        obj.set_source_language(language);
+                    }
+                },
+            );
+            let (button, label) = menu_button(&popover);
+            label.set_text(&language_label(self.source_language.borrow().as_ref()));
+            obj.connect_source_language_notify(move |obj| {
+                label.set_text(&language_label(obj.source_language().as_ref()));
             });
             button
         }
     }
 }
 
-/// A short text for line and column, which are counted from 0
-fn cursor_label((line, column): (i32, i32)) -> String {
-    tr("Ln {line}, Col {column}").replacen("{line}", &(line + 1).to_string(), 1).replacen(
-        "{column}",
-        &(column + 1).to_string(),
-        1,
-    )
-}
-
 glib::wrapper! {
     pub struct MeldStatusBar(ObjectSubclass<imp::MeldStatusBar>)
-        @extends gtk::Statusbar, gtk::Box, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable, gtk::Orientable;
+        @extends gtk::Box, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
+}
+
+impl Default for MeldStatusBar {
+    fn default() -> Self {
+        glib::Object::new()
+    }
 }
 
 impl MeldStatusBar {
     pub fn set_cursor_position(&self, line: i32, column: i32) {
         self.imp().cursor_position.set(Some((line, column)));
-        if let Some(button) = self.imp().line_button.get() {
-            button.set_markup(&cursor_label((line, column)));
+        if let Some((_, label)) = self.imp().line_button.get() {
+            label.set_text(&cursor_label((line, column)));
         }
     }
 
     /// Let the user enter a line number.
     pub fn start_go_to_line(&self) {
-        if let Some(button) = self.imp().line_button.get() {
-            button.clicked();
+        if let Some((button, _)) = self.imp().line_button.get() {
+            button.popup();
         }
     }
 

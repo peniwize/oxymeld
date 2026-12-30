@@ -26,6 +26,8 @@ use gtk::prelude::*;
 use gtk::{gio, glib};
 use oxymeld_core::task::Scheduler;
 use std::cell::Cell;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +38,19 @@ pub enum ComparisonState {
     Closing = 1,
     SavingError = 2,
 }
+
+/// What has become of a tab that the user wants to close
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloseResult {
+    Closed,
+    /// The user wants to keep it.
+    Cancelled,
+    /// It will be closed when its files have been written.
+    Saving,
+}
+
+/// The user may have to answer questions before a tab can be closed.
+pub type CloseFuture = Pin<Box<dyn Future<Output = CloseResult>>>;
 
 /// The data of a document.
 pub struct DocBase {
@@ -65,7 +80,7 @@ impl DocBase {
         action
     }
 
-    pub fn action_state<T: glib::FromVariant>(&self, name: &str) -> Option<T> {
+    pub fn action_state<T: glib::variant::FromVariant>(&self, name: &str) -> Option<T> {
         self.action(name)?.state()?.get()
     }
 
@@ -131,10 +146,8 @@ pub trait DocImpl {
     fn set_labels(&self, _labels: &[String]) {}
 
     /// The user wants to close the tab.
-    ///
-    /// Returns `Ok` if it has been closed, `Cancel` if not, `Apply` if it is still being saved.
-    fn on_delete_event(&self) -> gtk::ResponseType {
-        gtk::ResponseType::Ok
+    fn on_delete_event(&self) -> CloseFuture {
+        Box::pin(async { CloseResult::Closed })
     }
 
     /// Called after the tab has become the current one.
@@ -154,9 +167,17 @@ mod iface {
         pub implementation: Option<fn(&super::MeldDoc) -> &dyn DocImpl>,
     }
 
+    unsafe impl InterfaceStruct for MeldDocInterface {
+        type Type = MeldDocClass;
+    }
+
+    pub enum MeldDocClass {}
+
     #[glib::object_interface]
-    unsafe impl ObjectInterface for MeldDocInterface {
+    impl ObjectInterface for MeldDocClass {
         const NAME: &'static str = "MeldDoc";
+        type Instance = std::ffi::c_void;
+        type Interface = MeldDocInterface;
         type Prerequisites = (gtk::Widget,);
 
         fn signals() -> &'static [Signal] {
@@ -178,21 +199,6 @@ mod iface {
                         .run_first()
                         .param_types([string, string])
                         .build(),
-                    // Bound to keys in the style sheet
-                    Signal::builder("move-diff")
-                        .run_first()
-                        .action()
-                        .param_types([int])
-                        .class_handler(|_, args| {
-                            let doc = args[0].get::<super::MeldDoc>().ok()?;
-                            let direction = match args[1].get::<i32>().ok()? {
-                                0 => gtk::gdk::ScrollDirection::Up,
-                                _ => gtk::gdk::ScrollDirection::Down,
-                            };
-                            crate::template::guard(|| doc.implementation().next_diff(direction));
-                            None
-                        })
-                        .build(),
                 ]
             })
         }
@@ -200,7 +206,7 @@ mod iface {
 }
 
 glib::wrapper! {
-    pub struct MeldDoc(ObjectInterface<iface::MeldDocInterface>)
+    pub struct MeldDoc(ObjectInterface<iface::MeldDocClass>)
         @requires gtk::Widget;
 }
 
@@ -296,7 +302,9 @@ pub trait MeldDocExt: IsA<MeldDoc> {
         window.set_filter_visibility(text, folder, vc);
         window.set_conflict_visibility(imp.conflict_visibility());
         if let (Some(base), Some(pane)) = (imp.base(), imp.focus_pane()) {
-            base.scheduler.add_once(move || pane.grab_focus());
+            base.scheduler.add_once(move || {
+                pane.grab_focus();
+            });
         }
         imp.switched_in(window);
     }

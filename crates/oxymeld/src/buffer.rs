@@ -25,7 +25,8 @@ use gtk::subclass::prelude::*;
 use gtk::{gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::undo::{UndoAction, UndoSequence};
-use sourceview4::prelude::FileExt as _;
+use sourceview5::prelude::SourceFileExt as _;
+use sourceview5::subclass::prelude::BufferImpl;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
@@ -56,55 +57,49 @@ mod imp {
     impl ObjectSubclass for MeldBuffer {
         const NAME: &'static str = "MeldBuffer";
         type Type = super::MeldBuffer;
-        type ParentType = sourceview4::Buffer;
+        type ParentType = sourceview5::Buffer;
+    }
 
-        fn class_init(class: &mut Self::Class) {
-            let class = class as *mut _ as *mut gtk::ffi::GtkTextBufferClass;
-            unsafe {
-                (*class).begin_user_action = Some(begin_user_action);
-                (*class).end_user_action = Some(end_user_action);
+    impl TextBufferImpl for MeldBuffer {
+        // As in Python these do not call the parent's implementation.
+
+        fn begin_user_action(&self) {
+            let sequence = self.undo_sequence.borrow().clone();
+            if let Some(sequence) = sequence {
+                sequence.begin_group();
+            }
+        }
+
+        fn end_user_action(&self) {
+            let sequence = self.undo_sequence.borrow().clone();
+            if let Some(sequence) = sequence {
+                sequence.end_group();
             }
         }
     }
 
-    // As in Python these do not call the parent's implementation.
-
-    unsafe extern "C" fn begin_user_action(buffer: *mut gtk::ffi::GtkTextBuffer) {
-        let imp = (*(buffer as *mut <MeldBuffer as ObjectSubclass>::Instance)).imp();
-        let sequence = imp.undo_sequence.borrow().clone();
-        if let Some(sequence) = sequence {
-            sequence.begin_group();
-        }
-    }
-
-    unsafe extern "C" fn end_user_action(buffer: *mut gtk::ffi::GtkTextBuffer) {
-        let imp = (*(buffer as *mut <MeldBuffer as ObjectSubclass>::Instance)).imp();
-        let sequence = imp.undo_sequence.borrow().clone();
-        if let Some(sequence) = sequence {
-            sequence.end_group();
-        }
-    }
+    impl BufferImpl for MeldBuffer {}
 
     impl ObjectImpl for MeldBuffer {
         fn constructed(&self) {
             self.parent_constructed();
+            // Meld has its own, for all panes together.
+            self.obj().set_enable_undo(false);
             bind_settings(&*self.obj(), &[("highlight-syntax", "highlight-syntax")]);
         }
     }
-
-    crate::subclassable!(MeldBuffer: sourceview4::Buffer, gtk::TextBuffer);
 
     #[derive(Default, glib::Properties)]
     #[properties(wrapper_type = super::MeldBufferData)]
     pub struct MeldBufferData {
         #[property(get, set, nullable)]
-        pub encoding: RefCell<Option<sourceview4::Encoding>>,
+        pub encoding: RefCell<Option<sourceview5::Encoding>>,
         pub state: Cell<BufferState>,
         pub gfile: RefCell<Option<gio::File>>,
         pub savefile: RefCell<Option<gio::File>>,
         pub label: RefCell<Option<String>>,
         pub monitor: RefCell<Option<(gio::FileMonitor, glib::SignalHandlerId)>>,
-        pub sourcefile: RefCell<Option<sourceview4::File>>,
+        pub sourcefile: RefCell<Option<sourceview5::File>>,
         pub mtime: Cell<Option<Mtime>>,
         pub disk_mtime: Cell<Option<Mtime>>,
     }
@@ -124,7 +119,7 @@ mod imp {
 
         fn constructed(&self) {
             self.parent_constructed();
-            self.encoding.replace(sourceview4::Encoding::utf8());
+            self.encoding.replace(Some(sourceview5::Encoding::utf8()));
             self.obj().reset(None, BufferState::Empty);
         }
 
@@ -136,7 +131,7 @@ mod imp {
 
 glib::wrapper! {
     pub struct MeldBuffer(ObjectSubclass<imp::MeldBuffer>)
-        @extends sourceview4::Buffer, gtk::TextBuffer;
+        @extends sourceview5::Buffer, gtk::TextBuffer;
 }
 
 glib::wrapper! {
@@ -150,6 +145,17 @@ impl Default for MeldBuffer {
     }
 }
 
+/// Places in a text
+pub trait BufferPlaces: IsA<gtk::TextBuffer> {
+    /// The start of a line, or of the last line if there is no such line.
+    fn start_of_line(&self, line: i32) -> gtk::TextIter {
+        let line = line.clamp(0, self.line_count() - 1);
+        self.iter_at_line(line).unwrap_or_else(|| self.end_iter())
+    }
+}
+
+impl<T: IsA<gtk::TextBuffer>> BufferPlaces for T {}
+
 impl MeldBuffer {
     pub fn data(&self) -> &MeldBufferData {
         self.imp().data.get_or_init(glib::Object::new)
@@ -160,13 +166,11 @@ impl MeldBuffer {
     }
 
     /// The start of a line, or the end of the buffer if there is no such line.
-    ///
-    /// `iter_at_line` returns the start of the last line in that case.
     pub fn iter_at_line_or_eof(&self, line: i32) -> gtk::TextIter {
         if line >= self.line_count() {
             self.end_iter()
         } else {
-            self.iter_at_line(line)
+            self.start_of_line(line)
         }
     }
 
@@ -268,7 +272,7 @@ impl MeldBufferData {
 
     pub fn set_gfile(&self, gfile: Option<gio::File>) {
         self.disconnect_monitor();
-        let sourcefile = sourceview4::File::new();
+        let sourcefile = sourceview5::File::new();
         sourcefile.set_location(gfile.as_ref());
         sourcefile.bind_property("encoding", self, "encoding").build();
         self.imp().sourcefile.replace(Some(sourcefile));
@@ -277,7 +281,7 @@ impl MeldBufferData {
         self.connect_monitor();
     }
 
-    pub fn sourcefile(&self) -> sourceview4::File {
+    pub fn sourcefile(&self) -> sourceview5::File {
         self.imp().sourcefile.borrow().clone().expect("set by the constructor")
     }
 

@@ -20,30 +20,33 @@
 
 use crate::externalhelpers::open_files_external;
 use crate::iohelpers::{format_home_relative_path, format_parent_relative_path};
+use adw::prelude::*;
+use adw::subclass::prelude::*;
 use glib::Properties;
-use gtk::prelude::*;
-use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib, pango, CompositeTemplate};
+use gtk::{gio, glib, pango, Orientation};
 use oxymeld_core::i18n::tr;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 
 /// Put the path of a file, or its URI if it has none, on the clipboard.
-pub fn copy_path(file: &gio::File) {
+pub fn copy_path(widget: &impl IsA<gtk::Widget>, file: &gio::File) {
     let path = file.path().map(|p| p.to_string_lossy().into_owned());
-    let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
-    clipboard.set_text(&path.unwrap_or_else(|| file.uri().into()));
-    clipboard.store();
+    widget.clipboard().set_text(&path.unwrap_or_else(|| file.uri().into()));
 }
 
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate, Properties)]
+    pub struct Widgets {
+        icon: gtk::Image,
+        label: gtk::Label,
+        full_path: gtk::Entry,
+        popover: gtk::Popover,
+    }
+
+    #[derive(Default, Properties)]
     #[properties(wrapper_type = super::PathLabel)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/path-label.ui")]
     pub struct PathLabel {
-        #[template_child]
-        full_path_label: TemplateChild<gtk::Entry>,
+        widgets: OnceCell<Widgets>,
         #[property(get, set = Self::set_gfile, nullable)]
         gfile: RefCell<Option<gio::File>>,
         /// The folder with which the displayed path starts
@@ -54,7 +57,7 @@ mod imp {
         #[property(get, set = Self::set_icon_name, nullable)]
         icon_name: RefCell<Option<String>>,
         /// Shown in place of the path
-        #[property(get, set, nullable)]
+        #[property(get, set = Self::set_custom_label, nullable)]
         custom_label: RefCell<Option<String>>,
     }
 
@@ -62,16 +65,7 @@ mod imp {
     impl ObjectSubclass for PathLabel {
         const NAME: &'static str = "PathLabel";
         type Type = super::PathLabel;
-        type ParentType = gtk::MenuButton;
-
-        fn class_init(class: &mut Self::Class) {
-            crate::subclass::keep_style_path::<Self>(class);
-            Self::bind_template(class);
-        }
-
-        fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
-            obj.init_template();
-        }
+        type ParentType = adw::Bin;
     }
 
     #[glib::derived_properties]
@@ -79,51 +73,76 @@ mod imp {
         fn constructed(&self) {
             self.parent_constructed();
             let obj = self.obj();
-            obj.drag_dest_set(gtk::DestDefaults::ALL, &[], gdk::DragAction::COPY);
-            obj.drag_dest_add_uri_targets();
-
-            // A template can have set another text, which stays until there is a file.
-            if ButtonExt::label(&*obj).is_none() {
-                self.update_label();
-            }
-            obj.connect_path_label_notify(|obj| obj.imp().update_label());
-            obj.connect_custom_label_notify(|obj| obj.imp().update_label());
-            obj.connect_gfile_notify(|obj| {
-                let path = obj.gfile().map(|f| f.parse_name()).unwrap_or_default();
-                obj.imp().full_path_label.set_text(&path);
-            });
 
             let actions = gio::SimpleActionGroup::new();
             let add = |name: &str, f: fn(&Self)| {
                 let action = gio::SimpleAction::new(name, None);
-                action.connect_activate(glib::clone!(@weak obj => move |_, _| f(obj.imp())));
+                let weak = obj.downgrade();
+                action.connect_activate(move |_, _| {
+                    if let Some(obj) = weak.upgrade() {
+                        f(obj.imp());
+                    }
+                });
                 actions.add_action(&action);
             };
             add("copy-full-path", Self::copy_full_path);
             add("open-folder", Self::open_folder);
             obj.insert_action_group("widget", Some(&actions));
 
+            let title = gtk::Label::new(Some(&tr("Path")));
+            title.add_css_class("dim-label");
+            let full_path = gtk::Entry::builder().editable(false).width_chars(60).build();
+            let path = gtk::Box::new(Orientation::Horizontal, 12);
+            path.append(&title);
+            path.append(&full_path);
+            let buttons = gtk::Box::builder()
+                .halign(gtk::Align::End)
+                .homogeneous(true)
+                .css_classes(["linked"])
+                .build();
+            for (label, tooltip, action) in [
+                (tr("Copy Path"), tr("Copy the full path"), "widget.copy-full-path"),
+                (
+                    tr("Open Containing Folder"),
+                    tr("View the folder in file manager"),
+                    "widget.open-folder",
+                ),
+            ] {
+                let button = gtk::Button::with_label(&label);
+                button.set_tooltip_text(Some(&tooltip));
+                button.set_action_name(Some(action));
+                buttons.append(&button);
+            }
+            let content = gtk::Box::new(Orientation::Vertical, 6);
+            content.append(&path);
+            content.append(&buttons);
+            let popover = gtk::Popover::builder().child(&content).build();
+
+            let icon = gtk::Image::builder().visible(false).build();
             // The label must become shorter where there is no room, or long names would widen the
-            // window.  GtkButton makes a new GtkLabel whenever its text changes.
-            ButtonExt::connect_label_notify(&*obj, |obj| {
-                for label in obj.children().iter().filter_map(|c| c.downcast_ref::<gtk::Label>()) {
-                    label.set_ellipsize(pango::EllipsizeMode::Middle);
-                }
-            });
+            // window.
+            let label = gtk::Label::builder().ellipsize(pango::EllipsizeMode::Middle).build();
+            let shown = gtk::Box::new(Orientation::Horizontal, 6);
+            shown.append(&icon);
+            shown.append(&label);
+            let button = gtk::MenuButton::builder().child(&shown).popover(&popover).build();
+            obj.set_child(Some(&button));
+            let _ = self.widgets.set(Widgets { icon, label, full_path, popover });
+            self.update_label();
         }
     }
 
     impl WidgetImpl for PathLabel {}
-    impl ContainerImpl for PathLabel {}
     impl BinImpl for PathLabel {}
-    impl ButtonImpl for PathLabel {}
-    impl ToggleButtonImpl for PathLabel {}
-    impl MenuButtonImpl for PathLabel {}
 
     impl PathLabel {
         fn set_gfile(&self, file: Option<gio::File>) {
             let parent = self.parent_gfile.borrow().clone();
             self.update_paths(parent, file);
+            let path = self.gfile.borrow().as_ref().map(|f| f.parse_name()).unwrap_or_default();
+            if let Some(widgets) = self.widgets.get() {
+                widgets.full_path.set_text(&path);
+            }
         }
 
         fn set_parent_gfile(&self, parent: Option<gio::File>) {
@@ -133,19 +152,28 @@ mod imp {
 
         fn set_icon_name(&self, name: Option<String>) {
             let name = name.filter(|n| !n.is_empty());
-            let image = name
-                .as_deref()
-                .map(|name| gtk::Image::from_icon_name(Some(name), gtk::IconSize::Button));
-            self.obj().set_image(image.as_ref());
-            self.obj().set_always_show_image(image.is_some());
+            if let Some(Widgets { icon, .. }) = self.widgets.get() {
+                icon.set_icon_name(name.as_deref());
+                icon.set_visible(name.is_some());
+            }
             self.icon_name.replace(name);
         }
 
-        fn update_label(&self) {
+        fn set_custom_label(&self, label: Option<String>) {
+            self.custom_label.replace(label);
+            self.update_label();
+        }
+
+        pub fn shown_label(&self) -> String {
             let custom = self.custom_label.borrow().clone().filter(|l| !l.is_empty());
             let label = custom.or_else(|| self.path_label.borrow().clone());
-            let label = label.filter(|l| !l.is_empty()).unwrap_or_else(|| tr("Unnamed file"));
-            ButtonExt::set_label(&*self.obj(), &label);
+            label.filter(|l| !l.is_empty()).unwrap_or_else(|| tr("Unnamed file"))
+        }
+
+        fn update_label(&self) {
+            if let Some(widgets) = self.widgets.get() {
+                widgets.label.set_text(&self.shown_label());
+            }
         }
 
         fn update_paths(&self, parent: Option<gio::File>, file: Option<gio::File>) {
@@ -173,14 +201,16 @@ mod imp {
             if label.is_some() {
                 self.path_label.replace(label);
                 self.obj().notify_path_label();
+                self.update_label();
             }
         }
 
         fn copy_full_path(&self) {
             let file = self.gfile.borrow().clone();
             if let Some(file) = file {
-                super::copy_path(&file);
+                super::copy_path(&*self.obj(), &file);
             }
+            self.hide_popover();
         }
 
         fn open_folder(&self) {
@@ -188,13 +218,32 @@ mod imp {
             if let Some(folder) = file.and_then(|f| f.parent()) {
                 open_files_external(&[folder], 0);
             }
+            self.hide_popover();
+        }
+
+        fn hide_popover(&self) {
+            if let Some(widgets) = self.widgets.get() {
+                widgets.popover.popdown();
+            }
         }
     }
 }
 
 glib::wrapper! {
     pub struct PathLabel(ObjectSubclass<imp::PathLabel>)
-        @extends gtk::MenuButton, gtk::ToggleButton, gtk::Button, gtk::Bin, gtk::Container,
-            gtk::Widget,
-        @implements gtk::Actionable, gtk::Buildable;
+        @extends adw::Bin, gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl Default for PathLabel {
+    fn default() -> Self {
+        glib::Object::new()
+    }
+}
+
+impl PathLabel {
+    /// The text that the user sees.
+    pub fn shown_label(&self) -> String {
+        self.imp().shown_label()
+    }
 }

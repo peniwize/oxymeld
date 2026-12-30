@@ -1,98 +1,53 @@
+/* The bars above and below the panes */
 
-.meld-actionbar > revealer >  box {
-  padding: 6px;
-  border-top: none;
-  border-bottom: 1px solid @borders;
-}
-
-.meld-actionbar > revealer >  box:backdrop {
-  border-top: none;
-  border-color: @unfocused_borders;
-}
-
-.prefs-list-widget-toolbar {
-    background-image: none;
-    background-color: @theme_bg_color;
-    border-width: 0 1px 1px 1px;
-    border-style: solid;
-    border-color: @borders;
-}
-
-link-map {
-    border-width: 0 0 1px 0;
-    border-style: solid;
-    border-color: @borders;
-    background-color: @theme_bg_color;
-}
-
-action-gutter {
-    background-color: @theme_bg_color;
-}
-
-@binding-set ChunkMovementBindings {
-    /* Gdk.ScrollDirection.UP */
-    bind "<Alt>Up" { "move-diff" (0) };
-    bind "<Alt>KP_Up" { "move-diff" (0) };
-    bind "<Primary>E" { "move-diff" (0) };
-    /* Gdk.ScrollDirection.DOWN */
-    bind "<Alt>Down" { "move-diff" (1) };
-    bind "<Alt>KP_Down" { "move-diff" (1) };
-    bind "<Primary>D" { "move-diff" (1) };
-}
-
-meld-file-diff {
-    -gtk-key-bindings: ChunkMovementBindings;
-}
-
-meld-folder-diff {
-    -gtk-key-bindings: ChunkMovementBindings;
-}
-
-meld-vc-view {
-    -gtk-key-bindings: ChunkMovementBindings;
-}
-
-@binding-set MeldFindbarBindings {
-    bind "<Shift>Return" { "activate-secondary" () };
-}
-
-meld-find-bar {
-    -gtk-key-bindings: MeldFindbarBindings;
-
+.meld-actionbar {
     padding: 6px;
-    border-width: 1px 0 0 0;
-    border-style: solid;
-    border-color: @borders;
-}
-
-/* Default Adwaita notebook styling gives a much lighter background to
- * notebook children when there's more than one, but we definitely don't
- * want this.
- */
-.meld-notebook > stack:not(:only-child) {
-    background-color: @theme_bg_color;
-}
-
-/* Work around bad close button styling; see Meld issue #344. */
-.meld-notebook > header tab  button.flat {
-        margin-right: 0;
-}
-
-.meld-notebook-child {
-    background-color: @theme_bg_color;
+    background-color: @window_bg_color;
+    border-bottom: 1px solid @borders;
 }
 
 .meld-status-bar {
-    border-width: 1px 0 0 0;
-    border-style: solid;
-    border-color: @borders;
+    background-color: @window_bg_color;
+    border-top: 1px solid @borders;
+}
+
+.meld-status-bar button {
+    min-height: 0;
+    padding: 2px 8px;
+    font-weight: normal;
+}
+
+meld-find-bar {
+    padding: 6px;
+    background-color: @window_bg_color;
+    border-top: 1px solid @borders;
+}
+
+.meld-message {
+    padding: 6px 12px;
+    background-color: alpha(@accent_bg_color, 0.15);
+    border-bottom: 1px solid @borders;
+}
+
+.meld-message.warning {
+    background-color: alpha(@warning_bg_color, 0.2);
+}
+
+/* What is between the panes */
+
+diff-grid,
+link-map,
+action-gutter {
+    background-color: @window_bg_color;
+}
+
+.pane-handle:hover > separator {
+    background-color: alpha(currentColor, 0.5);
 }
 
 .sourcemap-container {
-    border-width: 0 0 0 1px;
-    border-style: solid;
-    border-color: @borders;
     padding: 0 2px;
+    border-left: 1px solid @borders;
 }
 
 .new-diff-title {

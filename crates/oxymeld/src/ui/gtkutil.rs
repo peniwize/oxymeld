@@ -14,104 +14,84 @@
 // You should have received a copy of the GNU General Public License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-//! GTK functions that the bindings lack.
+//! Small helpers for the use of GTK.
 
-use glib::translate::*;
+use crate::buffer::BufferPlaces;
+use crate::misc::guard;
 use gtk::prelude::*;
-use gtk::{gio, glib, pango};
-
-/// Deprecated in GTK, but it is what Meld uses.
-pub fn override_font(widget: &impl IsA<gtk::Widget>, font: &pango::FontDescription) {
-    unsafe {
-        gtk::ffi::gtk_widget_override_font(widget.as_ref().to_glib_none().0, font.to_glib_none().0);
-    }
-}
-
-/// Attach a menu to a widget, whose actions it then uses.
-pub fn attach_menu(menu: &gtk::Menu, widget: &impl IsA<gtk::Widget>) {
-    unsafe {
-        gtk::ffi::gtk_menu_attach_to_widget(
-            menu.to_glib_none().0,
-            widget.as_ref().to_glib_none().0,
-            None,
-        );
-    }
-}
+use gtk::{cairo, gdk, gio, glib, graphene};
 
 /// Let the desktop open a URI.
-pub fn show_uri(uri: &str) -> Result<(), glib::Error> {
-    unsafe {
-        let mut error = std::ptr::null_mut();
-        let screen = gtk::gdk::Screen::default();
-        let time = gtk::current_event_time();
-        gtk::ffi::gtk_show_uri(screen.to_glib_none().0, uri.to_glib_none().0, time, &mut error);
-        if error.is_null() {
-            Ok(())
-        } else {
-            Err(from_glib_full(error))
+pub fn show_uri(uri: &str) {
+    let uri = uri.to_owned();
+    crate::misc::spawn(async move {
+        let launcher = gtk::UriLauncher::new(&uri);
+        if let Err(error) = launcher.launch_future(crate::misc::active_window().as_ref()).await {
+            glib::g_critical!("oxymeld", "Cannot open {uri}: {error}");
+        }
+    });
+}
+
+/// Draw with this colour from now on.
+pub fn set_source(context: &cairo::Context, colour: Option<&gdk::RGBA>) {
+    let c = colour.copied().unwrap_or(gdk::RGBA::BLACK);
+    let [r, g, b, a] = [c.red(), c.green(), c.blue(), c.alpha()].map(f64::from);
+    context.set_source_rgba(r, g, b, a);
+}
+
+/// Fill a rectangle: x, y, width and height.
+pub fn fill_rect(snapshot: &gtk::Snapshot, colour: Option<&gdk::RGBA>, rect: [f32; 4]) {
+    if let Some(colour) = colour.filter(|c| !c.is_clear()) {
+        let [x, y, width, height] = rect;
+        if width > 0.0 && height > 0.0 {
+            snapshot.append_color(colour, &graphene::Rect::new(x, y, width, height));
         }
     }
 }
 
-/// Let a clipboard manager keep the contents of the clipboard when the program ends.
-pub fn keep_clipboard(clipboard: &gtk::Clipboard) {
-    unsafe {
-        gtk::ffi::gtk_clipboard_set_can_store(clipboard.to_glib_none().0, std::ptr::null(), 0);
-    }
+/// Show a menu at a place in a widget, which must be able to have other children than its own.
+pub fn popup_menu(
+    widget: &impl IsA<gtk::Widget>,
+    model: &impl IsA<gio::MenuModel>,
+    place: (f64, f64),
+) {
+    let menu = gtk::PopoverMenu::from_model(Some(model));
+    menu.set_parent(widget);
+    menu.set_has_arrow(false);
+    menu.set_halign(gtk::Align::Start);
+    menu.set_pointing_to(Some(&gdk::Rectangle::new(place.0 as i32, place.1 as i32, 1, 1)));
+    menu.connect_closed(|menu| {
+        // The action of the chosen item is run after this.
+        let menu = menu.clone();
+        glib::idle_add_local_once(move || menu.unparent());
+    });
+    menu.popup();
 }
 
-/// Draw with this colour from now on.
-pub fn set_source(context: &gtk::cairo::Context, colour: Option<&gtk::gdk::RGBA>) {
-    let c = colour.copied().unwrap_or(gtk::gdk::RGBA::BLACK);
-    context.set_source_rgba(c.red(), c.green(), c.blue(), c.alpha());
-}
-
-/// Deprecated in GTK, but it is what Meld uses.
-pub fn background_color(context: &gtk::StyleContext, state: gtk::StateFlags) -> gtk::gdk::RGBA {
-    unsafe {
-        let mut colour = std::mem::zeroed::<gtk::gdk::ffi::GdkRGBA>();
-        gtk::ffi::gtk_style_context_get_background_color(
-            context.to_glib_none().0,
-            state.into_glib(),
-            &mut colour,
-        );
-        gtk::gdk::RGBA::new(colour.red, colour.green, colour.blue, colour.alpha)
-    }
+/// Let the user drop files on a widget, before any of its children gets them.
+pub fn accept_files(widget: &impl IsA<gtk::Widget>, dropped: impl Fn(Vec<gio::File>) + 'static) {
+    let target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    target.set_propagation_phase(gtk::PropagationPhase::Capture);
+    target.connect_drop(move |_, value, _, _| {
+        let files = value.get::<gdk::FileList>().map(|l| l.files()).unwrap_or_default();
+        let has_files = !files.is_empty();
+        if has_files {
+            guard(|| dropped(files));
+        }
+        has_files
+    });
+    widget.add_controller(target);
 }
 
 /// The place in the text nearest to a point.  Unlike the function of the bindings, this one gives
 /// a result also where there is no text.
 pub fn iter_at_location(view: &impl IsA<gtk::TextView>, x: i32, y: i32) -> gtk::TextIter {
+    use glib::translate::*;
     unsafe {
         let mut iter = gtk::TextIter::uninitialized();
         let view = view.as_ref().to_glib_none().0;
         gtk::ffi::gtk_text_view_get_iter_at_location(view, iter.to_glib_none_mut().0, x, y);
         iter
-    }
-}
-
-/// The style of a flat button, to draw one without having a widget.
-///
-/// Like `get_style(None, 'button.flat.image-button')`, which uses only the first class.
-pub fn button_style() -> gtk::StyleContext {
-    let path = gtk::WidgetPath::new();
-    path.append_type(glib::Type::UNIT);
-    path.iter_set_object_name(-1, Some("button"));
-    path.iter_add_class(-1, "flat");
-    let context = gtk::StyleContext::new();
-    context.set_path(&path);
-    context.set_state(path.iter_get_state(-1));
-    context
-}
-
-glib::wrapper! {
-    /// A deprecated container that the bindings leave out.
-    pub struct Alignment(Object<gtk::ffi::GtkAlignment, gtk::ffi::GtkAlignmentClass>)
-        @extends gtk::Bin, gtk::Container, gtk::Widget,
-        @implements gtk::Buildable;
-
-    match fn {
-        type_ => || gtk::ffi::gtk_alignment_get_type(),
     }
 }
 
@@ -123,10 +103,10 @@ glib::wrapper! {
 pub fn is_text_measured(view: &impl IsA<gtk::TextView>) -> bool {
     const SAMPLES: i64 = 64;
     let view = view.upcast_ref::<gtk::TextView>();
-    let Some(buffer) = view.buffer() else { return true };
+    let buffer = view.buffer();
     let (end, height) = view.line_yrange(&buffer.end_iter());
     let last = i64::from(buffer.line_count()) - 1;
-    let line_height = |line: i64| i64::from(view.line_yrange(&buffer.iter_at_line(line as i32)).1);
+    let line_height = |line: i64| i64::from(view.line_yrange(&buffer.start_of_line(line as i32)).1);
     height > 0
         // No line is lower than an empty one, and hardly any is lower than the last one.
         && i64::from(end) >= last * i64::from(height).min(line_height(0))

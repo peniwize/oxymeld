@@ -16,13 +16,13 @@
 
 //! Asynchronous loading and saving of buffers, which the bindings of GtkSourceView lack.
 
-use crate::template::guard;
-use gio::ffi::GAsyncResult;
+use crate::misc::guard;
 use glib::ffi::gpointer;
 use glib::gobject_ffi::GObject;
 use glib::translate::*;
+use gtk::gio::ffi::GAsyncResult;
 use gtk::{gio, glib};
-use sourceview4::{Encoding, FileLoader, FileSaver};
+use sourceview5::{Encoding, FileLoader, FileSaver};
 
 type Progress = Box<dyn Fn(i64, i64)>;
 type Finished<T> = Box<dyn FnOnce(&T, Result<(), glib::Error>)>;
@@ -40,15 +40,25 @@ fn into_data<T>(value: T) -> gpointer {
     Box::into_raw(Box::new(value)) as gpointer
 }
 
+/// The encoding that has been found, or None if no text has been loaded.  The function of the
+/// bindings does not expect that.
+pub fn detected_encoding(loader: &FileLoader) -> Option<Encoding> {
+    unsafe {
+        from_glib_none(sourceview5::ffi::gtk_source_file_loader_get_encoding(
+            loader.to_glib_none().0,
+        ))
+    }
+}
+
 pub fn set_candidate_encodings(loader: &FileLoader, encodings: &[Encoding]) {
     unsafe {
         let mut list = std::ptr::null_mut();
         for encoding in encodings.iter().rev() {
             // The list is only read; encodings are constant and live forever.
-            let encoding: *mut sourceview4::ffi::GtkSourceEncoding = encoding.to_glib_none().0;
+            let encoding: *mut sourceview5::ffi::GtkSourceEncoding = encoding.to_glib_none().0;
             list = glib::ffi::g_slist_prepend(list, encoding as gpointer);
         }
-        sourceview4::ffi::gtk_source_file_loader_set_candidate_encodings(
+        sourceview5::ffi::gtk_source_file_loader_set_candidate_encodings(
             loader.to_glib_none().0,
             list,
         );
@@ -65,15 +75,15 @@ pub fn load(
 ) {
     unsafe extern "C" fn ready(loader: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
         let finished = Box::from_raw(data as *mut Finished<FileLoader>);
-        let loader = loader as *mut sourceview4::ffi::GtkSourceFileLoader;
+        let loader = loader as *mut sourceview5::ffi::GtkSourceFileLoader;
         let mut error = std::ptr::null_mut();
-        sourceview4::ffi::gtk_source_file_loader_load_finish(loader, result, &mut error);
+        sourceview5::ffi::gtk_source_file_loader_load_finish(loader, result, &mut error);
         let result = if error.is_null() { Ok(()) } else { Err(from_glib_full(error)) };
         guard(|| finished(&from_glib_none(loader), result));
     }
     let finished: Finished<FileLoader> = Box::new(finished);
     unsafe {
-        sourceview4::ffi::gtk_source_file_loader_load_async(
+        sourceview5::ffi::gtk_source_file_loader_load_async(
             loader.to_glib_none().0,
             glib::ffi::G_PRIORITY_HIGH,
             cancellable.to_glib_none().0,
@@ -93,15 +103,15 @@ pub fn save(
 ) {
     unsafe extern "C" fn ready(saver: *mut GObject, result: *mut GAsyncResult, data: gpointer) {
         let finished = Box::from_raw(data as *mut Finished<FileSaver>);
-        let saver = saver as *mut sourceview4::ffi::GtkSourceFileSaver;
+        let saver = saver as *mut sourceview5::ffi::GtkSourceFileSaver;
         let mut error = std::ptr::null_mut();
-        sourceview4::ffi::gtk_source_file_saver_save_finish(saver, result, &mut error);
+        sourceview5::ffi::gtk_source_file_saver_save_finish(saver, result, &mut error);
         let result = if error.is_null() { Ok(()) } else { Err(from_glib_full(error)) };
         guard(|| finished(&from_glib_none(saver), result));
     }
     let finished: Finished<FileSaver> = Box::new(finished);
     unsafe {
-        sourceview4::ffi::gtk_source_file_saver_save_async(
+        sourceview5::ffi::gtk_source_file_saver_save_async(
             saver.to_glib_none().0,
             glib::ffi::G_PRIORITY_HIGH,
             std::ptr::null_mut(),
