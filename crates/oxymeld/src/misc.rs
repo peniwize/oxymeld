@@ -72,11 +72,19 @@ pub async fn ask(dialog: adw::AlertDialog, parent: Option<&impl IsA<gtk::Widget>
     dialog.choose_future(parent.as_ref()).await.into()
 }
 
-/// Tell the user about an error.  A last resort, for errors that are not likely.
+/// Tell the user about an error, and wait until the message is closed.
+///
+/// `primary` must be plain text, `secondary` valid markup.
+pub async fn show_error(parent: Option<&impl IsA<gtk::Widget>>, primary: &str, secondary: &str) {
+    let close = oxymeld_core::i18n::tr("_Close");
+    let answers = [(CANCEL, &close[..], ResponseAppearance::Default)];
+    ask(question(primary, secondary, &answers), parent).await;
+}
+
+/// Tell the user about an error, without waiting.
 ///
 /// `primary` must be plain text, `secondary` valid markup.
 pub fn error_dialog(primary: &str, secondary: &str) {
-    let close = oxymeld_core::i18n::tr("_Close");
-    let answers = [(CANCEL, &close[..], ResponseAppearance::Default)];
-    question(primary, secondary, &answers).present(active_window().as_ref());
+    let (primary, secondary) = (primary.to_owned(), secondary.to_owned());
+    spawn(async move { show_error(None::<&gtk::Widget>, &primary, &secondary).await });
 }

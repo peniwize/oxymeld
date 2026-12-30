@@ -20,4 +20,58 @@ pub fn init() {
         eprintln!("Run the GUI tests with tools/test.sh meld");
         std::process::exit(1);
     }
+    // While a dialog disappears, the window behind it does not get the focus.
+    gtk::Settings::default().unwrap().set_gtk_enable_animations(false);
+}
+
+use gtk::glib;
+use gtk::prelude::*;
+use std::fmt::Display;
+
+/// All visible widgets of a type, but not those in other ones of that type.
+#[allow(dead_code)]
+pub fn all<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> Vec<W> {
+    fn walk<W: IsA<gtk::Widget>>(widget: &gtk::Widget, out: &mut Vec<W>) {
+        if !widget.is_visible() {
+        } else if let Some(found) = widget.downcast_ref::<W>() {
+            out.push(found.clone());
+        } else {
+            let mut child = widget.first_child();
+            while let Some(widget) = child {
+                walk(&widget, out);
+                child = widget.next_sibling();
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(widget.upcast_ref(), &mut out);
+    out
+}
+
+/// Handle events until there are none.
+#[allow(dead_code)]
+pub fn handle_events() {
+    let context = glib::MainContext::default();
+    while context.pending() {
+        context.iteration(false);
+    }
+}
+
+#[allow(dead_code)]
+pub fn show<T: Display>(value: Option<T>) -> String {
+    value.map_or("None".to_owned(), |v| v.to_string())
+}
+
+/// Python's name of a colour, as the original prints it.
+#[allow(dead_code)]
+pub fn colour(value: Option<gtk::gdk::RGBA>) -> String {
+    show(value.map(|c| c.to_str()))
+}
+
+/// The text of a dialog without what markup needs
+#[allow(dead_code)]
+pub fn unescape(text: &str) -> String {
+    let entities =
+        [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
+    entities.iter().fold(text.to_owned(), |text, (entity, char)| text.replace(entity, char))
 }

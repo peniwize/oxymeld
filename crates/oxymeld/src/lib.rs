@@ -24,7 +24,7 @@ pub mod bufferlines;
 pub mod chunkmap;
 pub mod conf;
 pub mod diffgrid;
-//PORT pub mod dirdiff;
+pub mod dirdiff;
 pub mod externalhelpers;
 pub mod filediff;
 pub mod fileio;
@@ -45,10 +45,10 @@ pub mod settings;
 pub mod sourceview;
 pub mod style;
 pub mod subclass;
-//PORT pub mod tree;
-//PORT pub mod treehelpers;
+pub mod tree;
+pub mod treeview;
 pub mod ui;
-//PORT pub mod vcview;
+pub mod vcview;
 pub mod window;
 pub mod windowstate;
 
@@ -109,23 +109,10 @@ macro_rules! stub_doc {
         }
     };
 }
-stub_doc!(dirdiff, DirDiff);
 stub_doc!(imagediff, ImageDiff);
 stub_doc!(newdifftab, NewDiffTab);
-stub_doc!(vcview, VcView);
-impl dirdiff::DirDiff {
-    pub fn new(_: usize) -> Self {
-        Self::stub()
-    }
-}
 impl imagediff::ImageDiff {
     pub fn new(_: usize) -> Self {
-        Self::stub()
-    }
-}
-impl vcview::VcView {
-    #[allow(clippy::new_without_default)]
-    pub fn new() -> Self {
         Self::stub()
     }
 }

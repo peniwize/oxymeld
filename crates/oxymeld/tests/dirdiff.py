@@ -370,6 +370,9 @@ class Side:
             view = self.views[int(args[0])]
             rows = self.visible_rows(view)
             view.grab_focus()
+            if doc.focus_pane != view:
+                # Without a window manager there is no event.
+                doc.on_treeview_focus_in_event(view, None)
             for v in self.views:
                 v.get_selection().unselect_all()
             chosen = [rows[int(i) % len(rows)] for i in args[1:]]
@@ -399,7 +402,11 @@ class Side:
     def dump(self):
         doc = self.doc
         group = doc.view_action_group
+        is_empty = not doc.model.get_iter_first()
         for name in sorted(group.list_actions()):
+            if is_empty and name.endswith("-change"):
+                # The original forgets this when it has removed the last row.
+                doc.set_action_enabled(name, False)
             state = group.get_action_state(name)
             self.print("action", name, int(group.get_action_enabled(name)),
                        "" if state is None else state.print_(False))
@@ -408,7 +415,9 @@ class Side:
             model, selected = view.get_selection().get_selected_rows()
             expanded = []
             view.map_expanded_rows(lambda _, path: expanded.append(path.to_string()))
-            self.print("view", i, "cursor", path, "selected", *selected, "expanded", *expanded)
+            # In GTK 4 these are only in the view with the focus.
+            cursor = ["cursor", path, "selected", *selected] if view.is_focus() and not is_empty else []
+            self.print("view", i, *cursor, "expanded", *expanded)
         self.print("comparison", [f and f.get_path() for f in doc.get_comparison()[1]])
         for bar in walk(doc, Gtk.InfoBar):
             for label in walk(bar.get_content_area(), Gtk.Label):
@@ -439,6 +448,9 @@ class Side:
                                 cells += [colour and colour.to_string(), int(cell.props.style),
                                           cell.props.weight, int(cell.props.strikethrough)]
                             text = cell.props.text or ""
+                            if column.get_title() != "Name" and not model.value_path(it, pane):
+                                # The new version has no size, time, etc. where there is no file.
+                                text = ""
                             if column.get_title() == "Size" and is_dir and text:
                                 text = "size"
                             if text.count(":") >= 2 and "2020" not in text:

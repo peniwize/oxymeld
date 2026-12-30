@@ -23,14 +23,18 @@
 
 mod common;
 
-use gtk::prelude::*;
-use gtk::{gio, glib, TreeIter, TreePath};
-use oxymeld::dirdiff::DirDiff;
+use adw::prelude::*;
+use common::{all, colour, handle_events, show, unescape};
+use gtk::{gio, glib};
+use oxymeld::dirdiff::{detail, DirDiff};
 use oxymeld::melddoc::{DiffRequest, MeldDocExt};
-use oxymeld::treehelpers::next_sibling;
-use oxymeld::{settings, style, tree::DiffTreeStore};
+use oxymeld::tree::{Colours, Pane, TreeRow};
+use oxymeld::treeview::FileTree;
+use oxymeld::ui::msgarea::MsgAreaController;
+use oxymeld::{settings, style};
 use oxymeld_core::task::Step;
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fmt::{Display, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -38,29 +42,6 @@ use std::process::Command;
 use std::rc::Rc;
 
 const START: i64 = 1_600_000_000;
-
-fn walk<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>, out: &mut Vec<W>) {
-    if !widget.is_visible() {
-    } else if let Some(found) = widget.dynamic_cast_ref::<W>() {
-        out.push(found.clone());
-    } else if let Some(container) = widget.dynamic_cast_ref::<gtk::Container>() {
-        container.forall(|w| walk(w, out));
-    }
-}
-
-fn all<W: IsA<gtk::Widget>>(widget: &impl IsA<gtk::Widget>) -> Vec<W> {
-    let mut out = Vec::new();
-    walk(widget, &mut out);
-    out
-}
-
-fn show<T: Display>(value: Option<T>) -> String {
-    value.map_or("None".to_owned(), |v| v.to_string())
-}
-
-fn rgba(value: Option<gtk::gdk::RGBA>) -> String {
-    show(value.map(|c| c.to_str()))
-}
 
 struct Log {
     folder: String,
@@ -76,9 +57,9 @@ impl Log {
 
 struct Side {
     log: Rc<Log>,
-    window: gtk::Window,
+    window: adw::Window,
     doc: DirDiff,
-    views: Vec<gtk::TreeView>,
+    views: Vec<FileTree>,
 }
 
 /// Answer dialogs, alternately in different ways.
@@ -86,24 +67,25 @@ fn answer(log: &Rc<Log>) -> glib::SourceId {
     let (log, count) = (log.clone(), Cell::new(0));
     glib::timeout_add_local(std::time::Duration::from_millis(20), move || {
         for window in gtk::Window::list_toplevels() {
-            let Ok(dialog) = window.downcast::<gtk::MessageDialog>() else { continue };
-            if !dialog.is_visible() {
+            let Ok(window) = window.downcast::<adw::Window>() else { continue };
+            let Some(dialog) = window.visible_dialog().and_downcast::<adw::AlertDialog>() else {
                 continue;
-            }
+            };
             count.set(count.get() + 1);
-            let mut text = show(dialog.secondary_text());
-            let entities =
-                [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&apos;", "'"), ("&amp;", "&")];
-            for (entity, char) in entities {
-                text = text.replace(entity, char);
-            }
+            let mut text = unescape(&dialog.body());
             // The first of several folders that cannot be read
             if let (Some(start), Some(end)) = (text.find("directory '"), text.rfind('\'')) {
                 text.replace_range(start + 9..=end, "");
             }
-            log.print(format!("dialog {} | {text}", show(dialog.text())));
+            log.print(format!("dialog {} | {text}", show(dialog.heading())));
+            // An error message can only be closed.
+            let yes = dialog.default_response();
+            let answers = ["replace", "delete"].into_iter().find(|name| dialog.has_response(name));
             let cancel = count.get() % 3 == 1;
-            dialog.response(if cancel { gtk::ResponseType::Cancel } else { gtk::ResponseType::Ok });
+            let answer = answers.filter(|_| !cancel).unwrap_or("cancel");
+            assert!(yes.is_none());
+            dialog.emit_by_name::<()>("response", &[&answer]);
+            dialog.force_close();
             break;
         }
         glib::ControlFlow::Continue
@@ -112,13 +94,11 @@ fn answer(log: &Rc<Log>) -> glib::SourceId {
 
 impl Side {
     fn open(log: &Rc<Log>, panes: usize) -> Side {
-        let window = gtk::Window::new(gtk::WindowType::Toplevel);
-        window.set_default_size(900, 600);
+        let window = adw::Window::builder().default_width(900).default_height(600).build();
         let doc = DirDiff::new(panes);
-        window.add(&doc);
-        window.show();
-        let mut views: Vec<gtk::TreeView> = all(&doc);
-        views.sort_by_key(|v| v.buildable_name());
+        window.set_content(Some(&doc));
+        window.present();
+        let views = doc.trees().to_vec();
         let l = log.clone();
         doc.connect_local("create-diff", false, move |args| {
             l.print(format!("create-diff{}", create_diff_files(args)));
@@ -143,11 +123,14 @@ impl Side {
         let imp = self.doc.implementation();
         let scheduler = &imp.base().unwrap().scheduler;
         loop {
-            while gtk::events_pending() {
-                gtk::main_iteration();
-            }
+            handle_events();
             if !scheduler.tasks_pending() {
-                return;
+                if !self.doc.is_busy() && self.window.visible_dialog().is_none() {
+                    return;
+                }
+                // Wait for the answer to a dialog.
+                glib::MainContext::default().iteration(true);
+                continue;
             }
             if let Step::Status(status) = scheduler.iteration() {
                 if last.as_ref() != Some(&status) {
@@ -158,52 +141,34 @@ impl Side {
         }
     }
 
-    fn visible_rows(&self, view: &gtk::TreeView) -> Vec<TreePath> {
-        fn visit(
-            view: &gtk::TreeView,
-            model: &DiffTreeStore,
-            row: Option<TreeIter>,
-            rows: &mut Vec<TreePath>,
-        ) {
-            let mut next = row;
-            while let Some(row) = next {
-                let path = model.path(&row).unwrap();
-                rows.push(path.clone());
-                if view.row_expanded(&path) {
-                    visit(view, model, model.iter_children(Some(&row)), rows);
-                }
-                next = next_sibling(model, &row);
-            }
-        }
-        let mut rows = Vec::new();
-        let model = self.doc.model();
-        visit(view, &model, model.iter_first(), &mut rows);
-        rows
-    }
-
     fn act(&self, op: &str, args: &[&str]) {
-        let model = self.doc.model();
-        let none = None::<&gtk::TreeViewColumn>;
+        // Nothing can be done behind a dialog.
+        while self.window.visible_dialog().is_some() {
+            glib::MainContext::default().iteration(true);
+        }
+        let store = self.doc.store();
         match op {
-            "select" | "touch" | "labels" if model.iter_first().is_none() => {}
+            "select" | "touch" | "labels" if store.root().is_none() => {}
             "select" => {
                 let view = &self.views[args[0].parse::<usize>().unwrap()];
-                let rows = self.visible_rows(view);
-                view.grab_focus();
-                self.views.iter().for_each(|v| v.selection().unselect_all());
-                let chosen =
-                    args[1..].iter().map(|i| &rows[i.parse::<usize>().unwrap() % rows.len()]);
-                TreeViewExt::set_cursor(view, chosen.clone().next().unwrap(), none, false);
-                chosen.for_each(|path| view.selection().select_path(path));
+                let rows: Vec<TreeRow> = store.visible_rows().collect();
+                self.views.iter().for_each(|v| v.unselect_all());
+                let chosen = args[1..]
+                    .iter()
+                    .map(|i| rows[i.parse::<usize>().unwrap() % rows.len()].clone());
+                let chosen: Vec<_> = chosen.collect();
+                view.set_cursor(&chosen[0]);
+                assert!(view.view().grab_focus() && view.is_focused());
+                view.select(&chosen);
             }
             "action" => {
                 let imp = self.doc.implementation();
                 imp.base().unwrap().view_action_group.activate_action(args[0], None);
             }
             "touch" => {
-                let (paths, _) = self.views[0].selection().selected_rows();
-                let path = paths.first().cloned().unwrap_or_else(TreePath::new_first);
-                for path in model.value_paths(&model.iter(&path).unwrap()).into_iter().flatten() {
+                let row = self.views[0].selected().into_iter().next();
+                let row = row.or_else(|| store.root()).unwrap();
+                for path in row.paths().into_iter().flatten() {
                     let file = Path::new(&path);
                     if file.is_file() && !file.is_symlink() {
                         let permissions = std::os::unix::fs::PermissionsExt::from_mode(0o644);
@@ -223,9 +188,8 @@ impl Side {
                     .add_once(move || doc.upgrade().unwrap().auto_compare());
             }
             "activate" => {
-                if let Some(path) = TreeViewExt::cursor(&self.views[0]).0 {
-                    let column = self.views[0].column(0).unwrap();
-                    self.views[0].row_activated(&path, &column);
+                if let Some(row) = self.views[0].cursor() {
+                    self.views[0].activate(&row);
                 }
             }
             "labels" => {
@@ -246,16 +210,26 @@ impl Side {
             let state = group.action_state(&name).map(|s| s.print(false)).unwrap_or_default();
             print(format!("action {name} {} {state}", group.is_action_enabled(&name) as i32));
         }
-        for (i, view) in self.views.iter().enumerate() {
-            let mut line = format!("view {i} cursor {}", show(TreeViewExt::cursor(view).0));
-            line += " selected";
-            for path in view.selection().selected_rows().0 {
-                let _ = write!(line, " {path}");
+        let store = self.doc.store();
+        let mut rows = Vec::new();
+        collect(store.root(), &mut rows);
+        let expanded = |line: &mut String| {
+            line.push_str(" expanded");
+            // The rows that a view would show as expanded if they were visible
+            for row in rows.iter().filter(|row| row.has_children() && store.is_expanded(row)) {
+                let _ = write!(line, " {}", place(row));
             }
-            line += " expanded";
-            view.map_expanded_rows(|_, path| {
-                let _ = write!(line, " {path}");
-            });
+        };
+        for (i, view) in self.views.iter().enumerate() {
+            let mut line = format!("view {i}");
+            if view.is_focused() && store.root().is_some() {
+                let _ = write!(line, " cursor {}", show(view.cursor().as_ref().map(place)));
+                line += " selected";
+                for row in view.selected() {
+                    let _ = write!(line, " {}", place(&row));
+                }
+            }
+            expanded(&mut line);
             print(line);
         }
         let quoted = |f: &Option<gio::File>| {
@@ -263,71 +237,64 @@ impl Side {
         };
         let files: Vec<_> = imp.comparison().unwrap().1.iter().map(quoted).collect();
         print(format!("comparison [{}]", files.join(", ")));
-        for bar in all::<gtk::InfoBar>(&self.doc) {
-            for label in all::<gtk::Label>(&bar.content_area()) {
+        // The original goes through the panes from the last to the first.
+        for area in all::<MsgAreaController>(&self.doc).into_iter().rev() {
+            // Labels are in the message and in its buttons.
+            let buttons: Vec<gtk::Button> = all(&area);
+            let in_buttons: HashSet<gtk::Label> = buttons.iter().flat_map(all).collect();
+            for label in all::<gtk::Label>(&area).iter().filter(|l| !in_buttons.contains(*l)) {
                 print(format!("message {}", label.text()));
             }
-            for button in all::<gtk::Button>(&bar.action_area().unwrap()) {
+            for button in buttons {
                 print(format!("button {}", show(button.label())));
             }
         }
-        let model = self.doc.model();
-        self.dump_rows(&model, model.iter_first());
-        dump_files(&self.log, Path::new(&self.log.folder));
-    }
-
-    fn dump_rows(&self, model: &DiffTreeStore, row: Option<TreeIter>) {
-        let mut next = row;
-        while let Some(row) = next {
-            for (pane, view) in self.views.iter().enumerate() {
-                let state = show(model.state(&row, pane).map(|s| s as i32));
-                let file =
-                    show(model.value_path(&row, pane).map(|p| p.to_str().unwrap().to_owned()));
-                let path = model.path(&row).unwrap();
-                self.log.print(format!(
-                    "row {path} {pane} {file} {state} {}",
-                    cells(view, model, &row)
-                ));
+        for row in &rows {
+            for pane in 0..self.views.len() {
+                let state = show(row.state(pane).map(|s| s as i32));
+                let file = show(row.path(pane).map(|p| p.to_str().unwrap().to_owned()));
+                let cells = cells(&row.pane(pane));
+                print(format!("row {} {pane} {file} {state} {cells}", place(row)));
             }
-            self.dump_rows(model, model.iter_children(Some(&row)));
-            next = next_sibling(model, &row);
         }
+        dump_files(&self.log, Path::new(&self.log.folder));
     }
 }
 
+fn place(row: &TreeRow) -> String {
+    row.place().iter().map(u32::to_string).collect::<Vec<_>>().join(":")
+}
+
+/// A row and all rows in it.
+fn collect(row: Option<TreeRow>, rows: &mut Vec<TreeRow>) {
+    let Some(row) = row else { return };
+    rows.push(row.clone());
+    row.children().for_each(|child| collect(Some(child), rows));
+}
+
 /// All that the cells of a row show.
-fn cells(view: &gtk::TreeView, model: &DiffTreeStore, row: &TreeIter) -> String {
-    let mut out = Vec::new();
-    let mut is_dir = false;
-    for column in view.columns() {
-        TreeViewColumnExt::cell_set_cell_data(&column, model, row, false, false);
-        let title = column.title().unwrap_or_default();
-        for cell in CellLayoutExt::cells(&column) {
-            if cell.has_property("icon-name", None) {
-                let icon = cell.property::<Option<String>>("icon-name");
-                is_dir = matches!(icon.as_deref(), Some("folder" | "symbolic-link-symbolic"));
-                out.push(show(icon));
-                out.push(show(cell.property::<Option<String>>("emblem-name")));
-                out.push(rgba(cell.property("icon-tint")));
-                continue;
-            }
-            if title == "Name" {
-                let is_set: bool = cell.property("foreground-set");
-                out.push(rgba(cell.property::<Option<_>>("foreground-rgba").filter(|_| is_set)));
-                let style: gtk::pango::Style = cell.property("style");
-                out.push((glib::translate::IntoGlib::into_glib(style)).to_string());
-                out.push(cell.property::<i32>("weight").to_string());
-                out.push((cell.property::<bool>("strikethrough") as i32).to_string());
-            }
-            let mut text = cell.property::<Option<String>>("text").unwrap_or_default();
-            if title == "Size" && is_dir && !text.is_empty() {
-                text = "size".to_owned();
-            }
-            if text.matches(':').count() >= 2 && !text.contains("2020") {
-                text = "now".to_owned();
-            }
-            out.push(text);
-        }
+fn cells(pane: &Pane) -> String {
+    use glib::translate::IntoGlib;
+    let colours = Colours::new();
+    let (icon, tint) = colours.icon(pane);
+    let is_dir = matches!(icon, Some("folder" | "symbolic-link-symbolic"));
+    let markup = pane.markup();
+    let style = pane.state.filter(|_| markup.is_some()).map(|s| colours.text_style(s));
+    let mut out = vec![show(icon), show(pane.emblem()), colour(tint)];
+    out.push(colour(style.and_then(|s| s.foreground)));
+    out.push(style.map_or(0, |s| s.style.into_glib()).to_string());
+    out.push(style.map_or(0, |s| s.weight.into_glib()).to_string());
+    out.push(style.map_or(0, |s| s.strikethrough as i32).to_string());
+    let markup = markup.unwrap_or_default();
+    out.push(gtk::pango::parse_markup(&markup, '\0').unwrap().1.into());
+    // The original has the permissions before the ISO time.
+    for column in [0, 1, 3, 2] {
+        let text = detail(pane, column);
+        out.push(match column {
+            0 if is_dir && !text.is_empty() => "size".to_owned(),
+            1 | 2 if !text.is_empty() && !text.contains("2020") => "now".to_owned(),
+            _ => text,
+        });
     }
     out.join(" ")
 }
@@ -386,9 +353,28 @@ fn compare(seed: u32, expected: &str, actual: &str) -> bool {
             println!("seed {seed}: status texts after {title}\n{status:#?}\n{new_status:#?}");
             return false;
         }
+        // The original forgets what is selected when it shows the new state of files.
+        let is_change = ["copy", "delete"].iter().any(|s| title.contains(&format!("folder-{s}")));
+        let without_selection = |line: &String| {
+            let words: Vec<&str> = line.split(' ').collect();
+            match words[0] {
+                "action" if is_change => [&words[..2], &words[3..]].concat().join(" "),
+                "view" if is_change => {
+                    let expanded = words.iter().position(|w| *w == "expanded").unwrap();
+                    [&words[..2], &words[expanded..]].concat().join(" ")
+                }
+                // The original has no cursor in another pane than the first after a scan.
+                "view" if line.contains(" selected expanded") => {
+                    [&words[..2], &words[5..]].concat().join(" ")
+                }
+                _ => line.clone(),
+            }
+        };
+        let lines: Vec<String> = lines.iter().map(without_selection).collect();
+        let new_lines: Vec<String> = new_lines.iter().map(without_selection).collect();
         if lines != new_lines {
             println!("seed {seed}: different after {title}");
-            let both = lines.iter().zip(new_lines).filter(|(a, b)| a != b).take(4);
+            let both = lines.iter().zip(&new_lines).filter(|(a, b)| a != b).take(4);
             both.for_each(|(a, b)| println!("  - {a}\n  + {b}"));
             println!("  {} and {} lines", lines.len(), new_lines.len());
             return false;
@@ -422,13 +408,11 @@ fn run_case(folder: &Path) {
         side.dump();
     }
     let side = side.unwrap();
-    side.doc.implementation().on_delete_event();
+    drop(side.doc.implementation().on_delete_event());
     let weak = side.doc.downgrade();
-    unsafe { side.window.destroy() };
+    side.window.destroy();
     drop(side);
-    while gtk::events_pending() {
-        gtk::main_iteration();
-    }
+    handle_events();
     assert!(weak.upgrade().is_none(), "the document is still there");
     answering.remove();
     std::fs::write(folder.join("rust.txt"), &*log.text.borrow()).unwrap();
@@ -468,9 +452,7 @@ fn interrupt(folder: &Path, seed: u32) -> bool {
             }
         }
         for _ in 0..random(12) {
-            if gtk::events_pending() {
-                gtk::main_iteration();
-            }
+            glib::MainContext::default().iteration(false);
             if scheduler.tasks_pending() {
                 scheduler.iteration();
             }
@@ -502,16 +484,14 @@ fn interrupt(folder: &Path, seed: u32) -> bool {
             c.set(true);
             None
         });
-        side.doc.implementation().on_delete_event();
+        drop(side.doc.implementation().on_delete_event());
         while !closed.get() {
-            gtk::main_iteration();
+            glib::MainContext::default().iteration(true);
         }
         let weak = side.doc.downgrade();
-        unsafe { side.window.destroy() };
+        side.window.destroy();
         drop(side);
-        while gtk::events_pending() {
-            gtk::main_iteration();
-        }
+        handle_events();
         assert!(weak.upgrade().is_none(), "the document is still there");
     }
     answering.remove();
@@ -532,6 +512,7 @@ fn main() {
     std::fs::create_dir_all(top.join("home")).unwrap();
     std::env::set_var("HOME", top.join("home"));
     common::init();
+    adw::init().unwrap();
     oxymeld::register_resources().unwrap();
     style::add_search_path();
     settings::create_settings().unwrap();

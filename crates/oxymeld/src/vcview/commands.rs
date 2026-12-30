@@ -53,21 +53,26 @@ pub(super) struct Console {
 }
 
 impl Console {
-    pub fn new(view: &gtk::TextView) -> Option<Self> {
-        let buffer = view.buffer()?;
+    pub fn new(view: &gtk::TextView) -> Self {
+        let buffer = view.buffer();
         let tag = |name: &str| {
             let tag = gtk::TextTag::new(Some(name));
-            buffer.tag_table()?.add(&tag).then_some(tag)
+            // The buffer has no tags yet.
+            buffer.tag_table().add(&tag);
+            tag
         };
-        let (command, output, error) = (tag("command")?, tag("output")?, tag("error")?);
+        let (command, output, error) = (tag("command"), tag("output"), tag("error"));
         command.set_weight(glib::translate::IntoGlib::into_glib(pango::Weight::Bold));
         error.set_foreground(Some("#cc0000"));
-        let end = buffer.create_mark(None, &buffer.end_iter(), false)?;
-        Some(Console { view: view.clone(), command, output, error, end })
+        let end = buffer.create_mark(None, &buffer.end_iter(), false);
+        Console { view: view.clone(), command, output, error, end }
     }
 
     fn write(&self, text: &str, tag: &gtk::TextTag) {
-        let Some(buffer) = self.view.buffer().filter(|_| !text.is_empty()) else { return };
+        if text.is_empty() {
+            return;
+        }
+        let buffer = self.view.buffer();
         let start = buffer.end_iter().offset();
         buffer.insert(&mut buffer.end_iter(), text);
         buffer.apply_tag(tag, &buffer.iter_at_offset(start), &buffer.end_iter());
@@ -329,7 +334,7 @@ impl Task {
         self.write(|console| console.output(&format!("{output}\n")));
         let Some(view) = self.view.upgrade() else { return };
         if status != 0 {
-            view.imp().console_vbox.show();
+            view.widgets().console_box.set_visible(true);
         }
         if self.refresh {
             view.refresh_partial(self.folder.as_os_str());
@@ -412,7 +417,7 @@ impl VcView {
     pub(super) fn show_error(&self, error: &VcError) {
         if let Some(console) = self.imp().console.get() {
             console.error(&format!("{}\n", error_text(error).trim_end()));
-            self.imp().console_vbox.show();
+            self.widgets().console_box.set_visible(true);
         }
     }
 }

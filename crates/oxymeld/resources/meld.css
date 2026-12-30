@@ -58,3 +58,19 @@ action-gutter {
 .new-diff-button {
     font-size: 120%;
 }
+
+/* Lists of files */
+
+.file-tree > listview > row > cell {
+    padding-top: 1px;
+    padding-bottom: 1px;
+}
+
+.file-tree image,
+.file-tree expander {
+    min-height: 16px;
+}
+
+.meld-console {
+    padding: 6px;
+}

@@ -21,11 +21,9 @@
 mod common;
 
 use gtk::glib;
-use gtk::prelude::*;
-use gtk::TreePath;
 use oxymeld::dirdiff::compare::{Comparer, Outcome, Stat};
 use oxymeld::dirdiff::scan::{canonical_name, strip, CanonicalListing, ComparisonOptions};
-use oxymeld::treehelpers::{previous_next_paths, refocus_deleted_path};
+use oxymeld::tree::{on_expanded, previous_next, FileStore, State, TreeRow};
 use oxymeld::ui::cellrenderers::{format_date, format_iso_date, format_mode, format_size};
 use oxymeld_core::fileops::{copy2, copytree, CopyError};
 use pyre::{BytesRegex, Flags};
@@ -109,28 +107,84 @@ fn copy(top: &Path, args: &[&str]) -> String {
 }
 
 fn walk_tree(args: &[&str]) -> String {
-    let store = gtk::TreeStore::new(&[bool::static_type()]);
+    // The rows that Python has at the top are in one row here.
+    let root = TreeRow::for_paths(&[""]);
+    let store = FileStore::new(1);
+    store.set_root(&root);
     let mut rows = Vec::new();
     for item in args[0].split(',') {
         let (parent, flag) = item.split_at(item.len() - 1);
-        let parent = parent.parse::<usize>().ok().map(|p| &rows[p]);
-        let row = store.append(parent);
-        store.set_value(&row, 0, &(flag == "+").to_value());
+        let row = TreeRow::for_paths(&["file"]);
+        let state = if flag == "+" { State::Modified } else { State::Normal };
+        row.set_path_state(0, state, false);
+        parent.parse::<usize>().map_or(&root, |p| &rows[p]).append(std::slice::from_ref(&row));
         rows.push(row);
     }
-    let show = |path: Option<TreePath>| path.map_or("-".to_owned(), |p| p.to_string());
+    let show = |row: Option<TreeRow>| match row {
+        Some(row) if !row.is_root() => {
+            row.place()[1..].iter().map(u32::to_string).collect::<Vec<_>>().join(":")
+        }
+        _ => "-".to_owned(),
+    };
     let mut results = vec![args[0].to_owned()];
     for row in &rows {
-        let matches = |row: &gtk::TreeIter| store.value(row, 0).get::<bool>().unwrap();
-        let (previous, next) = previous_next_paths(&store, &store.path(row).unwrap(), matches);
+        let matches = |row: &TreeRow| row.state(0) == Some(State::Modified);
+        let (previous, next) = previous_next(row, matches);
         results.push(format!("{},{}", show(previous), show(next)));
     }
     for question in &args[1 + rows.len()..] {
         let (path, _) = question.split_once('>').unwrap();
-        let found = refocus_deleted_path(&store, &TreePath::from_string(path));
-        results.push(format!("{path}>{}", show(found)));
+        let positions = path.split(':').map(|p| p.parse().unwrap());
+        let place: Vec<u32> = std::iter::once(0).chain(positions).collect();
+        results.push(format!("{path}>{}", show(store.nearest(&place))));
     }
     results.join(" ")
+}
+
+/// Folders remain expanded in a folder that is collapsed and expanded again.
+fn check_expanding() {
+    let row = |name: &str| TreeRow::for_paths(&[name]);
+    let (root, a, b, c, d) = (row("root"), row("a"), row("b"), row("c"), row("d"));
+    let store = FileStore::new(1);
+    store.set_root(&root);
+    root.append(&[a.clone(), d.clone()]);
+    a.append(std::slice::from_ref(&b));
+    b.append(std::slice::from_ref(&c));
+    let visible = || {
+        let name = |row: TreeRow| row.path(0).unwrap().into_string().unwrap();
+        store.visible_rows().map(name).collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(visible(), "root");
+    assert_eq!(store.position(&c), None);
+    assert_eq!(store.reveal(&c), Some(3));
+    assert_eq!(visible(), "root a b c d");
+    store.collapse(&a);
+    assert_eq!(visible(), "root a d");
+    // As a view does it, where the handler is called for each entry
+    let entries: Vec<_> = (0..3).map(|i| store.list().row(i).unwrap()).collect();
+    let handler = |entry: &gtk::TreeListRow| {
+        entry.connect_expanded_notify(on_expanded);
+    };
+    entries.iter().for_each(handler);
+    entries[1].set_expanded(true);
+    assert_eq!(visible(), "root a b c d");
+    (2..4).for_each(|i| handler(&store.list().row(i).unwrap()));
+    entries[0].set_expanded(false);
+    assert_eq!(visible(), "root");
+    entries[0].set_expanded(true);
+    assert_eq!(visible(), "root a b c d");
+    store.collapse_all(&root);
+    store.expand(&root);
+    assert_eq!(visible(), "root a d");
+    store.expand_all(&root);
+    assert_eq!(visible(), "root a b c d");
+
+    // Rows that are removed
+    b.remove();
+    assert!(!b.is_in_tree() && !c.is_in_tree() && a.is_in_tree());
+    assert_eq!(visible(), "root a d");
+    root.clear();
+    assert!(!a.is_in_tree() && visible() == "root");
 }
 
 fn describe(folders: &[PathBuf]) -> Vec<String> {
@@ -147,6 +201,7 @@ fn describe(folders: &[PathBuf]) -> Vec<String> {
 fn main() {
     common::init();
     glib::set_prgname(Some("folders"));
+    check_expanding();
     let name = format!("folders-{}", std::process::id());
     let top = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::create_dir_all(&top).unwrap();

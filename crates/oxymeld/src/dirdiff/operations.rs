@@ -23,13 +23,13 @@ use super::scan::text_for_filter;
 use super::update::{fill, in_thread};
 use super::DirDiff;
 use crate::iohelpers::trash_or_confirm;
-use crate::misc::{error_dialog, modal_dialog, Buttons};
-use crate::template::guard;
-use gtk::gio::prelude::FileExt as _;
+use crate::misc::{ask, guard, question, show_error, CANCEL};
+use crate::tree::TreeRow;
+use adw::ResponseAppearance;
+use gtk::gio;
 use gtk::glib::{self, markup_escape_text, WeakRef};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gio, MessageType, ResponseType, TreeRowReference};
 use oxymeld_core::fileops::{self, CopyError};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::platform::{bytes, error_text};
@@ -41,7 +41,7 @@ use std::path::Path;
 
 /// A file or folder that is to be copied.
 struct Copy {
-    row: TreeRowReference,
+    row: TreeRow,
     src: OsString,
     dst: OsString,
 }
@@ -88,26 +88,25 @@ fn copy_file(src: &OsStr, dst: &OsStr) -> Result<(), CopyError> {
 }
 
 /// Ask whether to copy a folder over another one.
-fn may_replace(folder: &OsStr) -> bool {
+async fn may_replace(folder: &OsStr, doc: &WeakRef<DirDiff>) -> bool {
     let name = basename(folder).to_string_lossy().into_owned();
     // Escaped, unlike in the original, where names with "&" or "<" made this text vanish.
     let parent = markup_escape_text(&dirname(folder).to_string_lossy()).to_string();
     let secondary = tr("Another folder with the same name already exists in “%s”.\n\
         If you replace the existing folder, all files in it will be lost.");
-    let response = modal_dialog(
+    let (cancel, replace) = (tr("_Cancel"), tr("_Replace"));
+    let dialog = question(
         &tr("Replace folder “%s”?").replacen("%s", &name, 1),
         &secondary.replacen("%s", &parent, 1),
-        Buttons::Custom(&[
-            (&tr("_Cancel"), ResponseType::Cancel, None),
-            (&tr("_Replace"), ResponseType::Ok, Some("destructive-action")),
-        ]),
-        None,
-        MessageType::Warning,
+        &[
+            (CANCEL, &cancel, ResponseAppearance::Default),
+            ("replace", &replace, ResponseAppearance::Destructive),
+        ],
     );
-    response == ResponseType::Ok
+    ask(dialog, doc.upgrade().as_ref()).await == "replace"
 }
 
-fn show_copy_error(copy: &Copy, error: &str) {
+async fn show_copy_error(doc: &WeakRef<DirDiff>, copy: &Copy, error: &str) {
     let escape = |text: &OsStr| markup_escape_text(&text.to_string_lossy()).to_string();
     let text = tr("Couldn’t copy {source}\nto {dest}.\n\n{error}");
     let values = [
@@ -115,7 +114,8 @@ fn show_copy_error(copy: &Copy, error: &str) {
         ("dest", &*escape(&copy.dst)),
         ("error", &*markup_escape_text(error)),
     ];
-    error_dialog(&tr("Error copying file"), &fill(&text, &values));
+    let text = fill(&text, &values);
+    show_error(doc.upgrade().as_ref(), &tr("Error copying file"), &text).await;
 }
 
 impl DirDiff {
@@ -125,22 +125,14 @@ impl DirDiff {
 
     /// Copy the selected files and folders to the pane at the left (-1) or right (1).
     pub(super) fn copy_selected(&self, direction: isize) {
-        let Some((pane, paths)) = self.selected() else { return };
+        let Some((pane, rows)) = self.selected() else { return };
         let target = pane.checked_add_signed(direction).filter(|&p| p < self.num_panes());
         let Some(target) = target.filter(|_| !self.is_busy()) else { return };
-        let model = self.model();
         // From bottom to top, so that the files in a folder come before the folder.
-        let copies: Vec<Copy> = paths
-            .iter()
+        let copies: Vec<Copy> = rows
+            .into_iter()
             .rev()
-            .filter_map(|path| {
-                let row = model.iter(path)?;
-                Some(Copy {
-                    row: TreeRowReference::new(&model, path)?,
-                    src: model.value_path(&row, pane)?,
-                    dst: model.value_path(&row, target)?,
-                })
-            })
+            .filter_map(|row| Some(Copy { src: row.path(pane)?, dst: row.path(target)?, row }))
             .collect();
         if copies.is_empty() {
             return;
@@ -161,7 +153,7 @@ impl DirDiff {
         let result = if isfile(&src) {
             in_thread(move || copy_file(&src, &dst)).await
         } else if is_folder {
-            if exists(&dst) && !may_replace(&dst) {
+            if exists(&dst) && !may_replace(&dst, this).await {
                 return;
             }
             in_thread(move || fileops::copytree(Path::new(&src), Path::new(&dst))).await
@@ -175,26 +167,20 @@ impl DirDiff {
         };
 
         let Some(obj) = this.upgrade() else { return };
-        let model = obj.model();
-        let path = copy.row.path();
         if is_folder {
             // The original does not do this after an error, although files may have been copied.
-            if let Some(row) = path.and_then(|path| model.iter(&path)) {
-                obj.recursively_update(&row);
+            if copy.row.is_in_tree() {
+                obj.recursively_update(&copy.row);
             }
         } else if error.is_none() {
             // Also the folders above, which may have been created
-            let row = path.and_then(|path| model.iter(&path));
-            let rows = std::iter::successors(row, |row| model.iter_parent(row));
-            let rows: Vec<_> = rows
-                .filter(|row| model.iter_parent(row).is_some())
-                .filter_map(|row| TreeRowReference::new(&model, &model.path(&row)?))
-                .collect();
-            drop((obj, model));
+            let rows = std::iter::successors(Some(copy.row.clone()), TreeRow::parent);
+            let rows: Vec<_> = rows.filter(|row| !row.is_root()).collect();
+            drop(obj);
             Self::update_rows(this, rows).await;
         }
         if let Some(error) = error {
-            show_copy_error(&copy, &error);
+            show_copy_error(this, &copy, &error).await;
         }
     }
 
@@ -232,7 +218,7 @@ impl DirDiff {
     fn operations_done(&self) {
         let imp = self.imp();
         if imp.close_later.take() {
-            self.on_close_request();
+            self.close();
             return;
         }
         if imp.refresh_later.take() {
@@ -242,52 +228,50 @@ impl DirDiff {
     }
 
     /// Move the selected files and folders to the trash, or delete them.
-    pub(super) fn delete_selected(&self) {
-        if self.is_busy() {
-            return;
-        }
-        let Some((pane, paths)) = self.selected() else { return };
-        let model = self.model();
-        // All files are found out before, since the tree can change while a dialog is shown.  In
-        // the original the paths of rows could then belong to other files.
-        let files: Vec<(TreeRowReference, OsString)> = paths
-            .iter()
+    pub(super) async fn delete_selected(this: WeakRef<Self>) {
+        let Some(obj) = this.upgrade().filter(|obj| !obj.is_busy()) else { return };
+        let Some((pane, rows)) = obj.selected() else { return };
+        // All files are found out before, since the selection changes.
+        let files: Vec<(TreeRow, OsString)> = rows
+            .into_iter()
             .rev()
-            .filter_map(|path| {
-                let file = model.value_path(&model.iter(path)?, pane).filter(|f| !f.is_empty())?;
-                Some((TreeRowReference::new(&model, path)?, file))
-            })
+            .filter_map(|row| Some((row.path(pane).filter(|f| !f.is_empty())?, row)))
+            .map(|(file, row)| (row, file))
             .collect();
+        obj.imp().is_deleting.set(true);
+        obj.update_action_sensitivity();
+        drop(obj);
         for (row, path) in files {
             let file = gio::File::for_path(&path);
-            match trash_or_confirm(&file) {
-                Ok(true) => self.file_deleted(&row),
+            let result = trash_or_confirm(&file, this.upgrade().as_ref()).await;
+            let Some(obj) = this.upgrade() else { return };
+            match result {
+                Ok(true) => obj.file_deleted(&row),
                 Ok(false) => {}
                 Err(error) => {
                     // The original escapes the name for markup, but this text is not markup.
                     let title = tr("Error deleting {}").replacen("{}", &file.parse_name(), 1);
-                    error_dialog(&title, &markup_escape_text(&error));
+                    show_error(Some(&obj), &title, &markup_escape_text(&error)).await;
                 }
             }
         }
-    }
-
-    fn file_deleted(&self, row: &TreeRowReference) {
-        let model = self.model();
-        self.imp().force_cursor_recalculate.set(true);
-        let Some(path) = row.path() else { return };
-        let Some(row) = model.iter(&path) else { return };
-        // Is it still there in another pane?
-        if model.value_paths(&row).into_iter().flatten().any(|file| exists(&file)) {
-            self.update_rows_later(&[path]);
-        } else {
-            model.remove(&row);
-            self.update_action_sensitivity();
+        if let Some(obj) = this.upgrade() {
+            obj.imp().is_deleting.set(false);
+            obj.update_action_sensitivity();
         }
     }
 
-    fn on_close_request(&self) {
-        use crate::melddoc::DocImpl;
-        self.imp().on_delete_event();
+    fn file_deleted(&self, row: &TreeRow) {
+        if !row.is_in_tree() {
+            return;
+        }
+        // Is it still there in another pane?
+        if row.paths().into_iter().flatten().any(|file| exists(&file)) {
+            self.update_rows_later(vec![row.clone()]);
+        } else {
+            self.remove_row(row);
+            self.recalculate_cursor();
+            self.update_action_sensitivity();
+        }
     }
 }

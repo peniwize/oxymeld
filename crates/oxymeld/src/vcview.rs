@@ -36,34 +36,30 @@ pub use versions::delete_temp_files;
 use crate::dirdiff::update::{in_thread, receive, SLICE};
 use crate::externalhelpers::open_files_external;
 use crate::iohelpers::trash_or_confirm;
-use crate::melddoc::{DiffOptions, DocBase, DocImpl, DocWindow, MeldDoc, MeldDocExt};
-use crate::misc::{error_dialog, modal_dialog, Buttons};
+use crate::melddoc::{
+    CloseFuture, CloseResult, DiffOptions, DocBase, DocImpl, DocWindow, MeldDoc, MeldDocExt,
+};
+use crate::menuhelpers::menu;
+use crate::misc::{ask, guard, question, show_error, spawn, CANCEL};
 use crate::recent::{Comparison, RecentType};
 use crate::settings::settings;
-use crate::template::{self, guard, TemplateCallbacks};
-use crate::tree::{self, DiffTreeStore, Pane, State, FIRST_EXTRA_COLUMN};
-use crate::treehelpers::next_sibling;
-use crate::ui::emblemcellrenderer::EmblemCellRenderer;
+use crate::tree::{FileStore, Pane, State, TreeRow};
+use crate::treeview::{text_column, FileTree, NearChanges, TreeSearch};
 use crate::ui::filebutton::MeldFileButton;
-use crate::ui::gtkutil::attach_menu;
 use crate::ui::msgarea::MsgAreaController;
 use crate::ui::pathlabel::PathLabel;
-use crate::ui::vcdialogs::{common_folder, describe_commit, CommitDialog, PushDialog};
+use crate::ui::vcdialogs::{self, common_folder, describe_commit};
+use adw::ResponseAppearance;
 use commands::Console;
-use glib::subclass::InitializingObject;
 use glib::{markup_escape_text, WeakRef};
-use gtk::gio::prelude::FileExt as _;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{
-    gdk, gio, glib, CompositeTemplate, MessageType, ResponseType, TreeIter, TreePath,
-    TreeViewColumn,
-};
+use gtk::{gdk, gio, glib, pango};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::task::{pause, Step, TaskId};
 use oxymeld_vc::ospath::{basename, isdir};
 use oxymeld_vc::{Action, Entry, Vc, VcError};
-use scan::{Candidates, EntryFilter, Folder, Item, Message, Scan, SharedVc};
+use scan::{Candidate, Candidates, EntryFilter, Folder, Item, Message, Scan, SharedVc};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{OsStr, OsString};
@@ -82,61 +78,192 @@ const STATE_ACTIONS: [(&str, &str, Option<EntryFilter>); 5] = [
 ];
 const FLATTEN: &str = "flatten";
 
-/// The column with remarks about the state (markup)
-const OPTIONS_COLUMN: u32 = FIRST_EXTRA_COLUMN;
-
 /// How many messages of a scan can wait until they are shown.
 const MAX_MESSAGES: usize = 64;
 
 type Runner<'a> = oxymeld_vc::Runner<'a>;
 
-/// The value of the column for the version control system in the list of the template, which has
-/// this name for the type.
-#[derive(Clone, glib::Boxed)]
-#[boxed_type(name = "PyObject", nullable)]
-struct VcValue(SharedVc);
+/// The widgets of the view.
+struct Widgets {
+    vcs: gtk::DropDown,
+    open_button: MeldFileButton,
+    filelabel: PathLabel,
+    console_box: gtk::Box,
+    console_view: gtk::TextView,
+    paned: gtk::Paned,
+    tree: FileTree,
+    search: TreeSearch,
+}
+
+impl Widgets {
+    fn new(doc: &VcView) -> Self {
+        let button = |icon: &str, action: &str, tooltip: &str| {
+            gtk::Button::builder()
+                .icon_name(icon)
+                .action_name(action)
+                .tooltip_text(tr(tooltip))
+                .build()
+        };
+        let commit = gtk::Button::builder()
+            .label(tr("Commit…"))
+            .action_name("view.vc-commit")
+            .tooltip_text(tr("Commit changes to version control"))
+            .build();
+        let linked = |buttons: &[gtk::Button]| {
+            let linked = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+            buttons.iter().for_each(|button| linked.append(button));
+            linked
+        };
+        let remote = linked(&[
+            button(
+                "vc-pull-symbolic",
+                "view.vc-update",
+                "Pull remote changes to the local repository",
+            ),
+            button("vc-push-symbolic", "view.vc-push", "Push local changes to remote"),
+        ]);
+        let local = linked(&[
+            button("list-add-symbolic", "view.vc-add", "Add to version control"),
+            button("edit-undo-symbolic", "view.vc-unstage", "Remove staged changes"),
+            button("list-remove-symbolic", "view.vc-remove", "Remove from version control"),
+            button(
+                "document-revert-symbolic",
+                "view.vc-revert",
+                "Revert working copy to original state",
+            ),
+            button("emblem-ok-symbolic", "view.vc-resolve", "Mark as resolved in version control"),
+        ]);
+        let start = gtk::Box::builder().spacing(6).build();
+        start.append(&commit);
+        start.append(&remote);
+        start.append(&local);
+
+        let open_button = MeldFileButton::new(true);
+        open_button.set_tooltip_text(Some(&tr("Open version controlled folder in this pane")));
+        let filelabel = PathLabel::default();
+        let center = gtk::Box::builder().css_classes(["linked"]).build();
+        center.append(&open_button);
+        center.append(&filelabel);
+        let vcs = gtk::DropDown::builder()
+            .factory(&vcs_factory(pango::EllipsizeMode::End))
+            .list_factory(&vcs_factory(pango::EllipsizeMode::None))
+            .build();
+        let bar = gtk::CenterBox::builder()
+            .start_widget(&start)
+            .center_widget(&center)
+            .end_widget(&vcs)
+            .css_classes(["meld-actionbar"])
+            .build();
+
+        let tree = FileTree::new(&tr("Name"), 0);
+        let weak = doc.downgrade();
+        let location = text_column(&tr("Location"), 0.0, move |label, row| {
+            let location = weak.upgrade().and_then(|doc| doc.imp().location.borrow().clone());
+            let folder = location.and_then(|location| folder_below(&row.pane(0), &location));
+            label.set_text(&folder.unwrap_or_default());
+        });
+        let status = text_column(&tr("Status"), 0.0, |label, row| {
+            let state = row.state(0).filter(|_| row.path(0).is_some());
+            label.set_markup(&state.map(State::label).unwrap_or_default());
+        });
+        let extra = text_column(&tr("Extra"), 0.0, |label, row| label.set_text(&row.remarks()));
+        for column in [location, status, extra] {
+            tree.view().append_column(&column);
+        }
+
+        let title = gtk::Label::builder().label(tr("Console output")).xalign(0.0).build();
+        title.add_css_class("heading");
+        let console_view = gtk::TextView::builder()
+            .editable(false)
+            .cursor_visible(false)
+            .monospace(true)
+            .left_margin(6)
+            .right_margin(6)
+            .build();
+        let console_window =
+            gtk::ScrolledWindow::builder().child(&console_view).has_frame(true).vexpand(true);
+        let console_box = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
+            .css_classes(["meld-console"])
+            .build();
+        console_box.append(&title);
+        console_box.append(&console_window.build());
+        let paned = gtk::Paned::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .start_child(tree.window())
+            .end_child(&console_box)
+            .shrink_start_child(false)
+            .shrink_end_child(false)
+            .vexpand(true)
+            .build();
+
+        let found = tree.clone();
+        let search = TreeSearch::new(move || Some(found.clone()));
+        search.capture(tree.view());
+        doc.set_orientation(gtk::Orientation::Vertical);
+        doc.append(&bar);
+        doc.append(&MsgAreaController::default());
+        doc.append(&paned);
+        doc.append(&search.bar);
+        Widgets { vcs, open_button, filelabel, console_box, console_view, paned, tree, search }
+    }
+}
+
+/// Shows the systems between which the user can choose.
+fn vcs_factory(ellipsize: pango::EllipsizeMode) -> gtk::SignalListItemFactory {
+    let factory = gtk::SignalListItemFactory::new();
+    factory.connect_setup(move |_, item| {
+        if let Some(item) = item.downcast_ref::<gtk::ListItem>() {
+            let label = gtk::Label::builder().xalign(0.0).ellipsize(ellipsize).build();
+            label.set_max_width_chars(30);
+            item.set_child(Some(&label));
+        }
+    });
+    factory.connect_bind(|_, item| {
+        let Some(item) = item.downcast_ref::<gtk::ListItem>() else { return };
+        let (candidate, label) = (item.item(), item.child().and_downcast::<gtk::Label>());
+        let candidate = candidate.and_downcast::<glib::BoxedAnyObject>();
+        let (Some(candidate), Some(label)) = (candidate, label) else { return };
+        let candidate = candidate.borrow::<Candidate>();
+        let is_usable = candidate.vc.is_some();
+        label.set_text(&candidate.label);
+        label.set_sensitive(is_usable);
+        item.set_selectable(is_usable);
+        item.set_activatable(is_usable);
+    });
+    factory
+}
+
+fn context_menu() -> gio::Menu {
+    let sections: [&[(&str, &str)]; 3] = [
+        &[("_Compare", "view.compare"), ("Co_mmit…", "view.vc-commit")],
+        &[
+            ("_Add", "view.vc-add"),
+            ("_Unstage", "view.vc-unstage"),
+            ("_Remove", "view.vc-remove"),
+            ("Re_vert", "view.vc-revert"),
+            ("Delete", "view.vc-delete-locally"),
+        ],
+        &[("Resolve Conflict", "view.vc-resolve")],
+    ];
+    let model = gio::Menu::new();
+    for section in sections {
+        let items: Vec<_> = section.iter().map(|(label, action)| (tr(label), *action)).collect();
+        model.append_section(None, &menu(&items));
+    }
+    model
+}
 
 mod imp {
     use super::*;
 
-    #[derive(Default, CompositeTemplate)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/vcview.ui")]
+    #[derive(Default)]
     pub struct VcView {
         pub base: DocBase,
-        #[template_child]
-        pub combobox_vcs: TemplateChild<gtk::ComboBox>,
-        #[template_child]
-        pub console_vbox: TemplateChild<gtk::Box>,
-        #[template_child]
-        pub consoleview: TemplateChild<gtk::TextView>,
-        #[template_child]
-        pub emblem_renderer: TemplateChild<EmblemCellRenderer>,
-        #[template_child]
-        pub extra_column: TemplateChild<TreeViewColumn>,
-        #[template_child]
-        pub extra_renderer: TemplateChild<gtk::CellRendererText>,
-        #[template_child]
-        pub filelabel: TemplateChild<PathLabel>,
-        #[template_child]
-        pub location_column: TemplateChild<TreeViewColumn>,
-        #[template_child]
-        pub location_renderer: TemplateChild<gtk::CellRendererText>,
-        #[template_child]
-        pub name_column: TemplateChild<TreeViewColumn>,
-        #[template_child]
-        pub name_renderer: TemplateChild<gtk::CellRendererText>,
-        #[template_child]
-        pub status_column: TemplateChild<TreeViewColumn>,
-        #[template_child]
-        pub status_renderer: TemplateChild<gtk::CellRendererText>,
-        #[template_child]
-        pub treeview: TemplateChild<gtk::TreeView>,
-        #[template_child]
-        pub vc_console_vpaned: TemplateChild<gtk::Paned>,
-
-        pub(super) model: OnceCell<DiffTreeStore>,
+        pub(super) widgets: OnceCell<Widgets>,
+        pub(super) store: OnceCell<FileStore>,
         pub(super) console: OnceCell<Console>,
-        pub(super) popup_menu: OnceCell<gtk::Menu>,
         /// The folder that is shown
         pub(super) location: RefCell<Option<OsString>>,
         /// None until it is known
@@ -149,10 +276,7 @@ mod imp {
         pub(super) to_compare: RefCell<VecDeque<PathBuf>>,
         pub(super) is_comparing: Cell<bool>,
 
-        /// The row of the cursor, and the nearest changes around it
-        pub(super) current_path: RefCell<Option<TreePath>>,
-        pub(super) prev_path: RefCell<Option<TreePath>>,
-        pub(super) next_path: RefCell<Option<TreePath>>,
+        pub(super) near: NearChanges,
     }
 
     #[glib::object_subclass]
@@ -164,38 +288,20 @@ mod imp {
 
         fn class_init(class: &mut Self::Class) {
             class.set_css_name("meld-vc-view");
-            EmblemCellRenderer::ensure_type();
-            MeldFileButton::ensure_type();
-            MsgAreaController::ensure_type();
-            PathLabel::ensure_type();
-            VcValue::static_type();
-            template::bind::<Self>(class);
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
         }
     }
 
     impl ObjectImpl for VcView {
         fn constructed(&self) {
             self.parent_constructed();
-            tree::remove_scroll_bindings();
+            let obj = &*self.obj();
+            let widgets = self.widgets.get_or_init(|| Widgets::new(obj));
+            let _ = self.console.set(Console::new(&widgets.console_view));
             self.create_actions();
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/vcview-menus.ui");
-            if let Some(model) = builder.object::<gio::Menu>("vcview-context-menu") {
-                let menu = gtk::Menu::from_model(&model);
-                attach_menu(&menu, &*self.obj());
-                let _ = self.popup_menu.set(menu);
-            }
-            if let Some(console) = Console::new(&self.consoleview) {
-                let _ = self.console.set(console);
-            }
-            self.set_up_tree();
+            self.connect_widgets(widgets);
             let settings = settings();
-            settings.bind("vc-console-visible", &*self.console_vbox, "visible").build();
-            settings.bind("vc-console-pane-position", &*self.vc_console_vpaned, "position").build();
+            settings.bind("vc-console-visible", &widgets.console_box, "visible").build();
+            settings.bind("vc-console-pane-position", &widgets.paned, "position").build();
         }
 
         fn dispose(&self) {
@@ -215,6 +321,10 @@ mod imp {
             (false, false, true)
         }
 
+        fn focus_pane(&self) -> Option<gtk::Widget> {
+            Some(self.widgets.get()?.tree.view().clone().upcast())
+        }
+
         fn next_diff(&self, direction: gdk::ScrollDirection) {
             self.obj().next_diff(direction);
         }
@@ -231,16 +341,16 @@ mod imp {
 
         fn set_labels(&self, labels: &[String]) {
             if let Some(label) = labels.first() {
-                self.filelabel.set_custom_label(Some(label.as_str()));
+                self.obj().widgets().filelabel.set_custom_label(Some(label.as_str()));
             }
             self.obj().recompute_label();
         }
 
-        fn on_delete_event(&self) -> ResponseType {
+        fn on_delete_event(&self) -> CloseFuture {
             // Also ends commands that are still running.
             self.base.scheduler.close();
             self.obj().emit_closed(0);
-            ResponseType::Ok
+            Box::pin(async { CloseResult::Closed })
         }
 
         fn switched_in(&self, _: &dyn DocWindow) {
@@ -259,87 +369,65 @@ mod imp {
         }
     }
 
-    impl TemplateCallbacks for VcView {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
+    impl VcView {
+        fn connect_widgets(&self, widgets: &Widgets) {
             let obj = self.obj();
-            // Some signals are emitted while the widgets are being created.
-            self.model.get()?;
-            let event = || args.get(1)?.get::<gdk::Event>().ok();
-            match handler {
-                "on_consoleview_populate_popup" => {
-                    self.add_clear_item(&args[1].get::<gtk::Widget>().ok()?.downcast().ok()?);
+            let store = self.store.get_or_init(|| FileStore::new(1));
+            let tree = &widgets.tree;
+            tree.set_store(Some(store));
+            let weak = obj.downgrade();
+            tree.connect_selected(move || {
+                if let Some(obj) = weak.upgrade() {
+                    obj.update_actions();
+                    obj.update_cursor(false);
                 }
-                "on_file_selected" => {
-                    let folder = args[2].get::<gio::File>().ok()?;
+            });
+            let weak = obj.downgrade();
+            tree.connect_activated(move |row| {
+                if let Some(obj) = weak.upgrade() {
+                    obj.on_row_activated(row);
+                }
+            });
+            let weak = obj.downgrade();
+            tree.connect_key(move |key, modifiers| match weak.upgrade() {
+                Some(obj) => obj.on_key_press(key, modifiers),
+                None => glib::Propagation::Proceed,
+            });
+            tree.set_menu(&context_menu(), || {});
+
+            let weak = obj.downgrade();
+            widgets.open_button.connect_file_selected(move |folder| {
+                if let Some(obj) = weak.upgrade() {
                     obj.set_location(folder.path().as_deref());
                 }
-                "on_row_activated" => obj.on_row_activated(&args[1].get().ok()?),
-                "on_treeview_button_press_event" => {
-                    let menu = self.popup_menu.get()?;
-                    let is_done = tree::on_button_press(&self.treeview, &[], menu, &event()?);
-                    return Some(is_done.to_value());
-                }
-                "on_treeview_cursor_changed" => obj.update_cursor(false),
-                "on_treeview_popup_menu" => {
-                    let is_done = tree::on_popup_menu(&self.treeview, self.popup_menu.get()?);
-                    return Some(is_done.to_value());
-                }
-                "on_vc_change" => obj.on_vc_changed(),
-                _ => unreachable!("handler {handler}"),
-            }
-            None
-        }
-    }
-
-    impl VcView {
-        fn set_up_tree(&self) {
-            let model = self.model.get_or_init(|| DiffTreeStore::new(1, &[String::static_type()]));
-            tree::set_model(&self.treeview, model);
-            let weak = self.obj().downgrade();
-            self.treeview.selection().connect_changed(move |_| {
+            });
+            let weak = obj.downgrade();
+            widgets.vcs.connect_selected_notify(move |_| {
                 if let Some(obj) = weak.upgrade() {
-                    guard(|| obj.update_actions());
+                    guard(|| obj.on_vc_changed());
                 }
             });
-            let (icon, name) = (&self.emblem_renderer, &self.name_renderer);
-            tree::set_name_cell_data(&self.name_column, icon, name, 0);
 
-            let weak = self.obj().downgrade();
-            let set_location = move |cell: &gtk::CellRenderer, pane: &Pane| {
-                let obj = weak.upgrade();
-                let location = obj.as_ref().and_then(|obj| obj.imp().location.borrow().clone());
-                cell.set_property("text", location.and_then(|l| folder_below(pane, &l)));
-            };
-            let cell = &*self.location_renderer;
-            tree::set_cell_data(&self.location_column, cell, 0, set_location);
-            tree::set_cell_data(&self.status_column, &*self.status_renderer, 0, |cell, pane| {
-                let state = pane.state.filter(|_| pane.path.is_some());
-                cell.set_property("markup", state.map(State::label));
-            });
-            let (column, cell) = (&self.extra_column, &*self.extra_renderer);
-            TreeViewColumnExt::add_attribute(&**column, cell, "markup", OPTIONS_COLUMN as i32);
-        }
-
-        /// Add an item to the context menu of the console.
-        fn add_clear_item(&self, menu: &gtk::Menu) {
-            let item = gtk::MenuItem::with_label(&tr("Clear"));
-            let view = self.consoleview.downgrade();
-            item.connect_activate(move |_| {
-                if let Some(buffer) = view.upgrade().and_then(|view| view.buffer()) {
-                    buffer.delete(&mut buffer.start_iter(), &mut buffer.end_iter());
-                }
-            });
-            menu.insert(&item, 0);
-            menu.insert(&gtk::SeparatorMenuItem::new(), 1);
-            menu.show_all();
+            let clear = gio::SimpleAction::new("clear", None);
+            let buffer = widgets.console_view.buffer();
+            clear.connect_activate(move |_, _| buffer.set_text(""));
+            let group = gio::SimpleActionGroup::new();
+            group.add_action(&clear);
+            widgets.console_view.insert_action_group("console", Some(&group));
+            let items = menu(&[(tr("Clear"), "console.clear")]);
+            widgets.console_view.set_extra_menu(Some(&items));
         }
 
         fn create_actions(&self) {
             let obj = self.obj();
             let group = &self.base.view_action_group;
-            // This one keeps only the console alive, not the document.
-            let console = &*self.console_vbox;
-            group.add_action(&gio::PropertyAction::new("vc-console-visible", console, "visible"));
+            let console = gio::PropertyAction::new(
+                "vc-console-visible",
+                // This keeps only the console alive, not the document.
+                &obj.widgets().console_box,
+                "visible",
+            );
+            group.add_action(&console);
 
             let add = |name: &str, f: fn(&super::VcView)| {
                 let action = gio::SimpleAction::new(name, None);
@@ -352,9 +440,7 @@ mod imp {
                 group.add_action(&action);
             };
             add("compare", |obj| obj.compare(obj.selected_files()));
-            add("find", |obj| {
-                obj.imp().treeview.emit_start_interactive_search();
-            });
+            add("find", |obj| obj.widgets().search.open());
             add("next-change", |obj| obj.next_diff(gdk::ScrollDirection::Down));
             add("open-external", |obj| {
                 let files = obj.selected_files();
@@ -366,13 +452,16 @@ mod imp {
             add("vc-add", |obj| obj.run_on_selection(|vc, run, files| vc.add(run, files)));
             add("vc-unstage", |obj| obj.run_on_selection(|vc, run, files| vc.unstage(run, files)));
             add("vc-commit", super::VcView::commit);
-            add("vc-delete-locally", super::VcView::delete_selected);
+            add("vc-delete-locally", |obj| spawn(super::VcView::delete_selected(obj.clone())));
             add("vc-push", |obj| {
-                if PushDialog::new(obj.upcast_ref()).ask() {
-                    obj.run(|vc, runner| vc.push(runner));
-                }
+                let obj = obj.clone();
+                spawn(async move {
+                    if vcdialogs::ask_push(&obj).await {
+                        obj.run(|vc, runner| vc.push(runner));
+                    }
+                });
             });
-            add("vc-remove", super::VcView::remove_selected);
+            add("vc-remove", |obj| spawn(super::VcView::remove_selected(obj.clone())));
             add("vc-resolve", |obj| obj.run_on_selection(|vc, run, files| vc.resolve(run, files)));
             add("vc-revert", |obj| obj.run_on_selection(|vc, run, files| vc.revert(run, files)));
             add("vc-update", |obj| obj.run(|vc, runner| vc.update(runner)));
@@ -410,7 +499,7 @@ fn folder_below(pane: &Pane, location: &OsStr) -> Option<String> {
 glib::wrapper! {
     pub struct VcView(ObjectSubclass<imp::VcView>)
         @extends gtk::Box, gtk::Widget,
-        @implements MeldDoc, gtk::Buildable, gtk::Orientable;
+        @implements MeldDoc, gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
 }
 
 impl Default for VcView {
@@ -425,8 +514,16 @@ impl VcView {
     }
 
     #[doc(hidden)]
-    pub fn model(&self) -> &DiffTreeStore {
-        self.imp().model.get().expect("set by the constructor")
+    pub fn store(&self) -> &FileStore {
+        self.imp().store.get().expect("set by the constructor")
+    }
+
+    fn widgets(&self) -> &Widgets {
+        self.imp().widgets.get().expect("set by the constructor")
+    }
+
+    fn tree(&self) -> &FileTree {
+        &self.widgets().tree
     }
 
     fn vc(&self) -> Option<SharedVc> {
@@ -462,10 +559,9 @@ impl VcView {
         if imp.is_filling_vcs.get() {
             return;
         }
-        let combobox = &imp.combobox_vcs;
-        let value = combobox.active_iter().zip(combobox.model()).map(|(row, m)| m.value(&row, 1));
-        let vc = value.and_then(|value| value.get::<Option<VcValue>>().ok().flatten());
-        let Some(VcValue(vc)) = vc else { return };
+        let candidate = self.widgets().vcs.selected_item().and_downcast::<glib::BoxedAnyObject>();
+        let vc = candidate.and_then(|candidate| candidate.borrow::<Candidate>().vc.clone());
+        let Some(vc) = vc else { return };
         imp.base.scheduler.remove_all_tasks();
         imp.vc.replace(Some(vc.clone()));
         self.recompute_label();
@@ -522,7 +618,7 @@ impl VcView {
             }
         };
         Self::refresh_states(&this, vc, None).await?;
-        let root = this.upgrade()?.model().iter_first()?;
+        let root = this.upgrade()?.store().root()?;
         Self::fill_folder(this, root).await
     }
 
@@ -530,13 +626,12 @@ impl VcView {
     fn show_root(&self) -> Option<OsString> {
         let imp = self.imp();
         let location = imp.location.borrow().clone()?;
-        imp.current_path.replace(None);
-        let model = self.model();
-        model.clear();
-        imp.filelabel.set_gfile(Some(gio::File::for_path(&location)));
-        let root = model.add_entries(None, &[&location]);
-        imp.treeview.selection().select_iter(&root);
-        model.set_path_state(&root, 0, State::Normal, true);
+        imp.near.clear();
+        self.widgets().filelabel.set_gfile(Some(gio::File::for_path(&location)));
+        let root = TreeRow::for_paths(&[&location]);
+        root.set_path_state(0, State::Normal, true);
+        self.store().set_root(&root);
+        self.tree().set_cursor(&root);
         Some(location)
     }
 
@@ -545,20 +640,17 @@ impl VcView {
         let imp = self.imp();
         let vc = found.list.get(found.active)?.vc.clone();
         imp.vc.replace(vc.clone());
-        let list = imp.combobox_vcs.model().and_downcast::<gtk::ListStore>()?;
         imp.is_filling_vcs.set(true);
-        list.clear();
-        for candidate in found.list {
-            let is_usable = candidate.vc.is_some();
-            let vc = candidate.vc.map(VcValue);
-            list.insert_with_values(None, &[(0, &candidate.label), (1, &vc), (2, &is_usable)]);
-        }
+        let mut list = gio::ListStore::new::<glib::BoxedAnyObject>();
+        list.extend(found.list.into_iter().map(glib::BoxedAnyObject::new));
+        let vcs = &self.widgets().vcs;
+        vcs.set_model(Some(&list));
         let tooltip = match found.any_found {
             true => tr("Choose which version control system to use"),
             false => tr("No valid version control system found in this folder"),
         };
-        imp.combobox_vcs.set_tooltip_text(Some(&tooltip));
-        imp.combobox_vcs.set_active(Some(found.active as u32));
+        vcs.set_tooltip_text(Some(&tooltip));
+        vcs.set_selected(found.active as u32);
         imp.is_filling_vcs.set(false);
         self.recompute_label();
         self.update_actions();
@@ -586,23 +678,21 @@ impl VcView {
             obj.show_error(&error);
         }
         obj.imp().vc.replace(Some(vc));
-        if let (Some(summary), Some(root)) = (summary, obj.model().iter_first()) {
-            obj.model().set_value(&root, OPTIONS_COLUMN, &summary.to_value());
+        if let (Some(summary), Some(root)) = (summary, obj.store().root()) {
+            root.set_remarks(&summary);
         }
         Some(())
     }
 
     /// Add rows for what is in a folder, which must not have any yet.
-    ///
-    /// The iterators remain valid, since only tasks remove rows, and they run one after another.
-    async fn fill_folder(this: WeakRef<Self>, root: TreeIter) -> Option<()> {
+    async fn fill_folder(this: WeakRef<Self>, root: TreeRow) -> Option<()> {
         let scan = {
             let obj = this.upgrade()?;
             let is_active = |action: &str| obj.imp().base.action_state(action) == Some(true);
             let active = STATE_ACTIONS.iter().filter(|(_, action, _)| is_active(action));
             Scan {
                 vc: obj.vc()?,
-                root: obj.model().value_path(&root, 0)?.into(),
+                root: root.path(0)?.into(),
                 filters: active.filter_map(|(_, _, filter)| *filter).collect(),
                 is_flat: is_active("vc-flatten"),
             }
@@ -634,61 +724,59 @@ impl VcView {
                 started = Instant::now();
             }
         }
-        let view = this.upgrade()?.imp().treeview.clone();
-        let first = TreePath::new_first();
-        view.expand_row(&first, false);
-        set_cursor(&view, &first);
+        let obj = this.upgrade()?;
+        let root = obj.store().root()?;
+        obj.store().expand(&root);
+        obj.tree().set_cursor(&root);
+        // An empty list could not take the focus when the tab was opened.
+        let focus = obj.root().and_then(|window| window.focus());
+        let is_elsewhere = focus.is_none_or(|w| !w.is_ancestor(&obj.widgets().paned));
+        if is_elsewhere && obj.is_mapped() && !obj.widgets().search.bar.is_search_mode() {
+            obj.tree().view().grab_focus();
+        }
         Some(())
     }
 
     /// Add the rows for the contents of a folder, and put those of folders into `rows`.
-    ///
-    /// The rows are inserted from the last to the first one, always at the start of the folder:
-    /// the time that GTK needs to insert a row depends on its position.
     async fn add_rows(
         this: &WeakRef<Self>,
-        parent: &TreeIter,
+        parent: &TreeRow,
         folder: Folder,
-        rows: &mut HashMap<usize, TreeIter>,
+        rows: &mut HashMap<usize, TreeRow>,
         is_flat: bool,
         started: &mut Instant,
     ) -> Option<()> {
-        let is_empty = folder.items.is_empty();
+        let mut new = Vec::with_capacity(folder.items.len());
         let mut has_changes = false;
-        for item in folder.items.into_iter().rev() {
-            let obj = this.upgrade()?;
-            let model = obj.model();
-            match item {
-                Item::Error(text) => {
-                    model.insert_row(Some(parent), Some(0), model.error_row(&text, 0));
-                }
+        for item in folder.items {
+            new.push(match item {
+                Item::Error(text) => TreeRow::new(Pane::error_row(1, &text, 0)),
                 Item::Entry(entry, number) => {
                     let mut pane = Pane::for_path(entry.path.as_os_str());
                     pane.set_state(entry.state, entry.isdir, None);
                     has_changes |= entry.state != State::Normal;
-                    let row = model.insert_row(Some(parent), Some(0), vec![pane]);
+                    let row = TreeRow::new(vec![pane]);
                     if !entry.options.is_empty() {
-                        set_remarks(model, &row, &entry);
+                        row.set_remarks(&entry.options);
                     }
                     if let Some(number) = number {
-                        rows.insert(number, row);
+                        rows.insert(number, row.clone());
                     }
+                    row
                 }
-            }
-            drop(obj);
+            });
             if started.elapsed() > SLICE {
                 pause(Step::More).await;
                 *started = Instant::now();
             }
         }
-        if !is_flat {
-            let obj = this.upgrade()?;
-            let model = obj.model();
-            if is_empty {
-                model.add_empty(Some(parent), &tr("(Empty)"));
-            } else if has_changes {
-                obj.imp().treeview.expand_to_path(&model.path(parent)?);
-            }
+        let obj = this.upgrade()?;
+        if new.is_empty() && !is_flat {
+            new.push(TreeRow::new(Pane::empty_row(1, &tr("(Empty)"))));
+        }
+        parent.append(&new);
+        if has_changes && !is_flat {
+            obj.store().expand(parent);
         }
         Some(())
     }
@@ -706,9 +794,10 @@ impl VcView {
         // update anything if a folder in it is shown.
         let is_above = Path::new(&location).starts_with(folder);
         let folder = if is_above { location } else { folder.to_owned() };
-        if imp.treeview.is_mapped() {
+        let view = self.tree().view();
+        if view.is_mapped() {
             // The original also takes the focus from another tab.
-            imp.treeview.grab_focus();
+            view.grab_focus();
         }
         let this = self.downgrade();
         self.add_loading_task(async move {
@@ -722,15 +811,13 @@ impl VcView {
     }
 
     /// Remove the rows in the one for a folder, and update that one.
-    fn empty_folder(&self, folder: &OsStr) -> Option<TreeIter> {
-        let model = self.model();
+    fn empty_folder(&self, folder: &OsStr) -> Option<TreeRow> {
         let row = self.find_row(folder)?;
-        while let Some(child) = model.iter_children(Some(&row)) {
-            model.remove(&child);
-        }
-        if model.iter_parent(&row).is_some() {
+        self.store().collapse_all(&row);
+        row.clear();
+        if !row.is_root() {
             // In the original the row looks as if there were no changes.
-            self.update_row(&row, &self.vc()?.get_entry(Path::new(folder)));
+            update_row(&row, &self.vc()?.get_entry(Path::new(folder)));
         }
         Some(row)
     }
@@ -752,37 +839,25 @@ impl VcView {
         Self::refresh_states(&this, vc, Some(path.clone())).await?;
         let obj = this.upgrade()?;
         let row = obj.find_row(path.as_os_str())?;
-        obj.update_row(&row, &obj.vc()?.get_entry(&path));
+        update_row(&row, &obj.vc()?.get_entry(&path));
         Some(())
     }
 
-    fn update_row(&self, row: &TreeIter, entry: &Entry) {
-        let model = self.model();
-        model.set_path_state(row, 0, entry.state, entry.isdir);
-        set_remarks(model, row, entry);
-    }
-
     /// The row for a file.
-    fn find_row(&self, path: &OsStr) -> Option<TreeIter> {
-        let model = self.model();
-        let mut row = model.iter_first()?;
+    fn find_row(&self, path: &OsStr) -> Option<TreeRow> {
+        let mut row = self.store().root()?;
         loop {
-            let row_path = model.value_path(&row, 0)?;
-            if row_path == path {
+            if row.path(0)? == path {
                 return Some(row);
             }
             // Compares whole names.  In the original a file "ab" is searched for in a folder "a".
-            let contains = |row: &TreeIter| {
-                let row_path = model.value_path(row, 0);
-                row_path.is_some_and(|p| Path::new(path).starts_with(p))
-            };
-            let is_same = |row: &TreeIter| model.value_path(row, 0).as_deref() == Some(path);
-            let first = model.iter_children(Some(&row));
-            let mut children = std::iter::successors(first, |row| next_sibling(model, row));
+            let contains =
+                |row: &TreeRow| row.path(0).is_some_and(|p| Path::new(path).starts_with(p));
+            let is_same = |row: &TreeRow| row.path(0).as_deref() == Some(path);
             // In a flat view the row of a changed folder has no rows for its files, but they can
             // be further down.
-            let folder = children.clone().find(contains);
-            row = children.find(is_same).or(folder)?;
+            let next = row.children().find(is_same).or_else(|| row.children().find(contains))?;
+            row = next;
         }
     }
 
@@ -813,14 +888,8 @@ impl VcView {
 
     /// The files of the selected rows (None for a row with a message) and their states.
     fn selection(&self) -> Vec<(Option<OsString>, State)> {
-        let model = self.model();
-        let (paths, _) = self.imp().treeview.selection().selected_rows();
-        let rows = paths.iter().filter_map(|path| model.iter(path));
-        rows.map(|row| {
-            let state = model.state(&row, 0).unwrap_or(State::Normal);
-            (model.value_path(&row, 0), state)
-        })
-        .collect()
+        let rows = self.tree().selected();
+        rows.iter().map(|row| (row.path(0), row.state(0).unwrap_or(State::Normal))).collect()
     }
 
     fn selected_files(&self) -> Vec<PathBuf> {
@@ -860,59 +929,53 @@ impl VcView {
     /// The cursor has been moved; if `always`, the tree may have changed.
     fn update_cursor(&self, always: bool) {
         let imp = self.imp();
-        let model = self.model();
-        let set_enabled = |previous, next| {
-            imp.base.set_action_enabled("previous-change", previous);
-            imp.base.set_action_enabled("next-change", next);
-        };
-        let Some(cursor) = TreeViewExt::cursor(&*imp.treeview).0 else {
-            set_enabled(false, false);
-            imp.current_path.replace(None);
-            return;
-        };
-        // Nothing changes if the cursor stays between two changes, and was not on one.
-        let old = imp.current_path.borrow().as_ref().and_then(|path| model.iter(path));
-        let old_state = old.and_then(|row| model.state(&row, 0));
-        let was_on_change = !matches!(old_state, Some(State::Normal | State::Empty));
-        let is_after = imp.prev_path.borrow().as_ref().is_none_or(|prev| *prev < cursor);
-        let is_before = imp.next_path.borrow().as_ref().is_none_or(|next| cursor < *next);
-        if always || was_on_change || !is_after || !is_before {
-            let (previous, next) = model.find_previous_next_diff(&cursor);
-            set_enabled(previous.is_some(), next.is_some());
-            imp.prev_path.replace(previous);
-            imp.next_path.replace(next);
-        }
-        imp.current_path.replace(Some(cursor));
+        imp.near.update(self.tree().cursor(), always);
+        imp.base.set_action_enabled("previous-change", imp.near.previous.borrow().is_some());
+        imp.base.set_action_enabled("next-change", imp.near.next.borrow().is_some());
     }
 
     fn next_diff(&self, direction: gdk::ScrollDirection) {
-        let imp = self.imp();
-        let path = match direction {
-            gdk::ScrollDirection::Up => &imp.prev_path,
-            _ => &imp.next_path,
+        // The tree may have been changed.
+        self.update_cursor(true);
+        let near = &self.imp().near;
+        let row = match direction {
+            gdk::ScrollDirection::Up => &near.previous,
+            _ => &near.next,
         };
-        let Some(path) = path.borrow().clone() else {
+        let Some(row) = row.borrow().clone() else {
             self.error_bell();
             return;
         };
-        imp.treeview.expand_to_path(&path);
-        set_cursor(&imp.treeview, &path);
+        self.store().expand(&row);
+        self.tree().set_cursor(&row);
     }
 
-    fn on_row_activated(&self, path: &TreePath) {
-        let (model, view) = (self.model(), &self.imp().treeview);
-        let Some(row) = model.iter(path) else { return };
-        if model.iter_has_child(&row) {
-            if view.row_expanded(path) {
-                view.collapse_row(path);
-            } else {
-                view.expand_row(path, false);
-            }
-        } else if !model.is_folder(&row, 0) {
-            if let Some(file) = model.value_path(&row, 0) {
+    fn on_row_activated(&self, row: &TreeRow) {
+        if row.has_children() {
+            self.store().toggle(row);
+        } else if !row.is_folder(0) {
+            if let Some(file) = row.path(0) {
                 self.compare(vec![file.into()]);
             }
         }
+    }
+
+    fn on_key_press(&self, key: gdk::Key, modifiers: gdk::ModifierType) -> glib::Propagation {
+        let is_plain = modifiers.is_empty() || modifiers == gdk::ModifierType::SHIFT_MASK;
+        let Some(row) = self.tree().cursor().filter(|_| is_plain) else {
+            return glib::Propagation::Proceed;
+        };
+        let store = self.store();
+        match key {
+            gdk::Key::plus | gdk::Key::KP_Add | gdk::Key::Right => store.expand(&row),
+            gdk::Key::minus | gdk::Key::KP_Subtract => store.collapse(&row),
+            gdk::Key::Left if row.has_children() && store.is_expanded(&row) => {
+                store.collapse(&row);
+            }
+            gdk::Key::Left => row.parent().iter().for_each(|p| self.tree().set_cursor(p)),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
     }
 
     // Comparisons
@@ -999,9 +1062,8 @@ impl VcView {
 
     /// Open a comparison for each changed file.  Runs as a task.
     pub fn auto_compare(&self) {
-        let model = self.model();
-        let rows = model.state_rows(&[State::Modified, State::Conflict]);
-        let files = rows.iter().filter_map(|row| model.value_path(row, 0)).map(PathBuf::from);
+        let rows = self.store().state_rows(&[State::Modified, State::Conflict]);
+        let files = rows.iter().filter_map(|row| row.path(0)).map(PathBuf::from);
         self.compare(files.filter(|file| file.exists()).collect());
     }
 
@@ -1055,14 +1117,12 @@ impl VcView {
             })
             .await?;
             // Not in the task, because the others would wait for the dialog.
-            glib::idle_add_local_once(move || {
+            spawn(async move {
                 let Some(obj) = this.upgrade() else { return };
-                guard(|| {
-                    let dialog = CommitDialog::new(obj.upcast_ref(), &list, prefill.as_deref());
-                    if let Some(message) = dialog.ask() {
-                        obj.run(|vc, runner| vc.commit(runner, &files, &message));
-                    }
-                });
+                let answer = vcdialogs::ask_commit(&obj, &list, prefill.as_deref()).await;
+                if let Some(message) = answer {
+                    obj.run(|vc, runner| vc.commit(runner, &files, &message));
+                }
             });
             Some(())
         };
@@ -1071,35 +1131,34 @@ impl VcView {
         });
     }
 
-    fn remove_selected(&self) {
+    async fn remove_selected(self) {
         let files = self.selected_files();
         if files.iter().any(|file| isdir(file.as_os_str())) {
-            let response = modal_dialog(
+            let (cancel, remove) = (tr("_Cancel"), tr("_Remove"));
+            let dialog = question(
                 &tr("Remove folder and all its files?"),
                 &tr("This will remove all selected files and folders, and all files within any \
                     selected folders, from version control."),
-                Buttons::Custom(&[
-                    ("gtk-cancel", ResponseType::Cancel, None),
-                    (&tr("_Remove"), ResponseType::Ok, None),
-                ]),
-                Some(self.upcast_ref()),
-                MessageType::Warning,
+                &[
+                    (CANCEL, &cancel, ResponseAppearance::Default),
+                    ("remove", &remove, ResponseAppearance::Destructive),
+                ],
             );
-            if response != ResponseType::Ok {
+            if ask(dialog, Some(&self)).await != "remove" {
                 return;
             }
         }
         self.run(|vc, runner| vc.remove(runner, &files));
     }
 
-    fn delete_selected(&self) {
+    async fn delete_selected(self) {
         let files = self.selected_files();
         for path in &files {
             let file = gio::File::for_path(path);
-            if let Err(error) = trash_or_confirm(&file) {
+            if let Err(error) = trash_or_confirm(&file, Some(&self)).await {
                 // The original escapes the name for markup, but this text is not markup.
                 let title = tr("Error deleting {}").replacen("{}", &file.parse_name(), 1);
-                error_dialog(&title, &markup_escape_text(&error));
+                show_error(Some(&self), &title, &markup_escape_text(&error)).await;
             }
         }
         if !files.is_empty() {
@@ -1108,13 +1167,7 @@ impl VcView {
     }
 }
 
-/// Show more about the state of an entry.
-fn set_remarks(model: &DiffTreeStore, row: &TreeIter, entry: &Entry) {
-    // Escaped, unlike in the original, since they can have names of files.
-    let remarks = markup_escape_text(&entry.options);
-    model.set_value(row, OPTIONS_COLUMN, &remarks.to_value());
-}
-
-fn set_cursor(view: &gtk::TreeView, path: &TreePath) {
-    TreeViewExt::set_cursor(view, path, None::<&TreeViewColumn>, false);
+fn update_row(row: &TreeRow, entry: &Entry) {
+    row.set_path_state(0, entry.state, entry.isdir);
+    row.set_remarks(&entry.options);
 }

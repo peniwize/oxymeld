@@ -30,37 +30,36 @@ mod operations;
 pub mod scan;
 pub(crate) mod update;
 
-use crate::chunkmap::TreeViewChunkMap;
+use crate::chunkmap::{add_area, ChunkMap, MapSource, TaggedAreas};
+use crate::diffgrid::DiffGrid;
 use crate::externalhelpers::open_files_external;
 use crate::iohelpers::find_shared_parent_path;
-use crate::linkmap::ScrollLinkMap;
-use crate::melddoc::{DiffOptions, DocBase, DocImpl, MeldDoc, MeldDocExt};
+use crate::linkmap::LinkMap;
+use crate::melddoc::{
+    CloseFuture, CloseResult, DiffOptions, DocBase, DocImpl, MeldDoc, MeldDocExt,
+};
+use crate::menuhelpers::menu;
+use crate::misc::{guard, spawn};
 use crate::recent::{Comparison, RecentType};
 use crate::settings::{bind_settings, meld_settings, settings};
-use crate::template::{self, child, guard, TemplateCallbacks};
-use crate::tree::{self, DiffTreeStore, Pane, State};
-use crate::treehelpers::{next_sibling, refocus_deleted_path};
-use crate::ui::cellrenderers::{
-    CellRendererByteSize, CellRendererDate, CellRendererFileMode, CellRendererISODate,
-};
-use crate::ui::emblemcellrenderer::EmblemCellRenderer;
+use crate::tree::{FileStore, State, TreeRow, MISSING_TIMESTAMP};
+use crate::treeview::{text_column, FileTree, NearChanges, TreeSearch};
+use crate::ui::cellrenderers::{format_date, format_iso_date, format_mode, format_size};
 use crate::ui::filebutton::MeldFileButton;
-use crate::ui::gtkutil::attach_menu;
 use crate::ui::msgarea::MsgAreaController;
 use crate::ui::pathlabel::PathLabel;
-use glib::subclass::InitializingObject;
 use glib::Properties;
-use gtk::gio::prelude::FileExt as _;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{gdk, gio, glib, CompositeTemplate, TreeIter, TreePath, TreeViewColumn};
+use gtk::{gdk, gio, glib};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::misc::shorten_names;
 use oxymeld_core::task::Scheduler;
 use oxymeld_vc::ospath::{abspath, basename, isdir, isfile};
 use pyre::filters::FilterEntry;
+use std::array::from_fn;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 
@@ -72,51 +71,158 @@ const STATE_ACTIONS: [(State, &str, &str); 4] = [
     (State::Modified, "modified", "folder-status-modified"),
 ];
 
-/// The widgets of the template, by pane.
 struct Widgets {
-    chunkmap: [TreeViewChunkMap; 3],
+    chunkmap: [ChunkMap; 3],
     dummy_toolbar_linkmap: [gtk::Widget; 2],
     folder_label: [PathLabel; 3],
     folder_open_button: [MeldFileButton; 3],
-    linkmap: [gtk::Widget; 2],
+    linkmap: [LinkMap; 2],
     msgarea_mgr: [MsgAreaController; 3],
-    pane_actionbar: [gtk::Widget; 3],
-    scrolledwindow: [gtk::ScrolledWindow; 3],
-    treeview: [gtk::TreeView; 3],
-    vbox: [gtk::Widget; 3],
+    pane_actionbar: [gtk::CenterBox; 3],
+    tree: [FileTree; 3],
+    vbox: [gtk::Box; 3],
+    /// The parts of the column at the right
+    overview: [gtk::Revealer; 2],
+    search: TreeSearch,
 }
 
-/// Names of single children, and how many there are of the numbered ones
-const CHILDREN: [(&str, usize); 12] = [
-    ("chunkmap", 3),
-    ("dummy_toolbar_linkmap", 2),
-    ("folder_label", 3),
-    ("folder_open_button", 3),
-    ("linkmap", 2),
-    ("msgarea_mgr", 3),
-    ("overview_map_revealer", 0),
-    ("pane_actionbar", 3),
-    ("scrolledwindow", 3),
-    ("toolbar_sourcemap_revealer", 0),
-    ("treeview", 3),
-    ("vbox", 3),
-];
+/// The columns of the panes in the grid, and those between them
+const PANE_COLUMN: [usize; 3] = [0, 4, 8];
+const LINKMAP_COLUMN: [usize; 2] = [2, 6];
+
+/// The changes in the visible rows of a pane
+struct TreeSource {
+    doc: glib::WeakRef<DirDiff>,
+    adjustment: gtk::Adjustment,
+    pane: usize,
+}
+
+impl MapSource for TreeSource {
+    fn adjustment(&self) -> gtk::Adjustment {
+        self.adjustment.clone()
+    }
+
+    fn areas_by_tag(&self) -> TaggedAreas {
+        let mut areas = TaggedAreas::new();
+        let Some(doc) = self.doc.upgrade() else { return areas };
+        let tag = |row: TreeRow| match row.state(self.pane)? {
+            State::New => Some("insert"),
+            State::Error => Some("error"),
+            State::Modified => Some("replace"),
+            _ => None,
+        };
+        let tags: Vec<_> = doc.store().visible_rows().map(tag).collect();
+        let count = tags.len() as f64;
+        let mut start = 0;
+        for rows in tags.chunk_by(|a, b| a == b) {
+            let end = start + rows.len();
+            if let Some(tag) = rows[0] {
+                add_area(&mut areas, tag, (start as f64 / count, end as f64 / count));
+            }
+            start = end;
+        }
+        areas
+    }
+
+    fn scroll_to_location(&self, location: f64, _animate: bool) {
+        self.adjustment.set_value(location - self.adjustment.page_size() / 2.0);
+    }
+}
 
 /// A file or folder that the user has marked, to compare it with one that has another name.
 struct Marker {
     pane: usize,
-    row: gtk::TreeRowReference,
+    row: TreeRow,
 }
 
 /// The columns of a view, with their names in the settings.
-type Columns = Vec<(&'static str, TreeViewColumn)>;
+type Columns = Vec<(&'static str, gtk::ColumnViewColumn)>;
+
+impl Widgets {
+    fn new(doc: &DirDiff, grid: &DiffGrid) -> Self {
+        let name = tr("Name");
+        let tree: [FileTree; 3] = from_fn(|pane| FileTree::new(&name, pane));
+        let msgarea_mgr: [MsgAreaController; 3] = from_fn(|_| Default::default());
+        let vbox = from_fn(|i| {
+            let vbox = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            vbox.append(&msgarea_mgr[i]);
+            vbox.append(tree[i].window());
+            grid.attach(&vbox, (PANE_COLUMN[i], 1), (1, 1));
+            vbox
+        });
+
+        let folder_open_button = from_fn(|_| MeldFileButton::new(true));
+        let folder_label = from_fn(|_| PathLabel::default());
+        let pane_actionbar = from_fn(|i| {
+            let center = gtk::Box::builder().css_classes(["linked"]).build();
+            center.append(&folder_open_button[i]);
+            center.append(&folder_label[i]);
+            let bar = gtk::CenterBox::builder()
+                .center_widget(&center)
+                .css_classes(["meld-actionbar"])
+                .build();
+            grid.attach(&bar, (PANE_COLUMN[i], 0), (1, 1));
+            bar
+        });
+        let bar_part = || -> gtk::Widget {
+            gtk::Box::builder().css_classes(["meld-actionbar"]).build().upcast()
+        };
+        let dummy_toolbar_linkmap = LINKMAP_COLUMN.map(|column| {
+            let part = bar_part();
+            grid.attach(&part, (column, 0), (1, 1));
+            part
+        });
+        // Nothing is drawn between folders, but there is the same space as between files.
+        let linkmap = LINKMAP_COLUMN.map(|column| {
+            let map = LinkMap::default();
+            map.set_width_request(50);
+            grid.attach(&map, (column, 1), (1, 1));
+            map
+        });
+
+        let maps = gtk::Box::builder().spacing(2).css_classes(["sourcemap-container"]).build();
+        let chunkmap = from_fn(|pane| {
+            let adjustment = tree[pane].window().vadjustment();
+            let map = ChunkMap::new(TreeSource { doc: doc.downgrade(), adjustment, pane });
+            maps.append(&map);
+            map
+        });
+        let overview = [bar_part(), maps.upcast()].map(|child| {
+            let slide = gtk::RevealerTransitionType::SlideRight;
+            gtk::Revealer::builder().child(&child).transition_type(slide).reveal_child(true).build()
+        });
+        for (row, part) in overview.iter().enumerate() {
+            grid.attach(part, (9, row), (1, 1));
+        }
+
+        let weak = doc.downgrade();
+        let search = TreeSearch::new(move || {
+            let doc = weak.upgrade()?;
+            Some(doc.trees()[doc.imp().focus_pane.get().unwrap_or(0)].clone())
+        });
+        search.capture(doc);
+        grid.attach(&search.bar, (0, 2), (10, 1));
+        Widgets {
+            chunkmap,
+            dummy_toolbar_linkmap,
+            folder_label,
+            folder_open_button,
+            linkmap,
+            msgarea_mgr,
+            pane_actionbar,
+            tree,
+            vbox,
+            overview,
+            search,
+        }
+    }
+}
 
 mod imp {
     use super::*;
 
-    #[derive(CompositeTemplate, Properties)]
+    #[derive(Properties)]
     #[properties(wrapper_type = super::DirDiff)]
-    #[template(resource = "/io/github/peniwize/Oxymeld/ui/dirdiff.ui")]
     pub struct DirDiff {
         pub base: DocBase,
         /// Whether text filters etc. are applied when comparing files
@@ -140,7 +246,7 @@ mod imp {
 
         pub(super) widgets: OnceCell<Widgets>,
         pub(super) columns: OnceCell<[Columns; 3]>,
-        pub(super) model: RefCell<Option<DiffTreeStore>>,
+        pub(super) store: RefCell<Option<FileStore>>,
         pub(super) folders: RefCell<Vec<Option<gio::File>>>,
         pub(super) name_filters: RefCell<Vec<FilterEntry>>,
         pub(super) text_filters: RefCell<Vec<FilterEntry>>,
@@ -148,17 +254,12 @@ mod imp {
         pub(super) label_text: RefCell<String>,
         pub(super) custom_labels: RefCell<Vec<String>>,
         pub(super) toolbar: OnceCell<gtk::Widget>,
-        pub(super) popup_menu: OnceCell<gtk::Menu>,
 
         /// The pane that had the focus last
         pub(super) focus_pane: Cell<Option<usize>>,
-        /// The row of the cursor, and the nearest changes around it
-        pub(super) current_path: RefCell<Option<TreePath>>,
-        pub(super) prev_path: RefCell<Option<TreePath>>,
-        pub(super) next_path: RefCell<Option<TreePath>>,
+        pub(super) is_deleting: Cell<bool>,
+        pub(super) near: NearChanges,
         pub(super) force_cursor_recalculate: Cell<bool>,
-        /// Rows that are to be expanded again when their parent is
-        pub(super) row_expansions: RefCell<BTreeSet<Vec<i32>>>,
         pub(super) do_to_others_lock: Cell<bool>,
         pub(super) marked: RefCell<Option<Marker>>,
 
@@ -188,7 +289,7 @@ mod imp {
                 show_overview_map: Cell::new(true),
                 widgets: OnceCell::default(),
                 columns: OnceCell::default(),
-                model: RefCell::default(),
+                store: RefCell::default(),
                 folders: RefCell::default(),
                 name_filters: RefCell::default(),
                 text_filters: RefCell::default(),
@@ -196,13 +297,10 @@ mod imp {
                 label_text: RefCell::default(),
                 custom_labels: RefCell::default(),
                 toolbar: OnceCell::default(),
-                popup_menu: OnceCell::default(),
                 focus_pane: Cell::default(),
-                current_path: RefCell::default(),
-                prev_path: RefCell::default(),
-                next_path: RefCell::default(),
+                is_deleting: Cell::default(),
+                near: NearChanges::default(),
                 force_cursor_recalculate: Cell::default(),
-                row_expansions: RefCell::default(),
                 do_to_others_lock: Cell::default(),
                 marked: RefCell::default(),
                 scans: Cell::default(),
@@ -225,23 +323,6 @@ mod imp {
 
         fn class_init(class: &mut Self::Class) {
             class.set_css_name("meld-folder-diff");
-            MeldFileButton::ensure_type();
-            MsgAreaController::ensure_type();
-            PathLabel::ensure_type();
-            ScrollLinkMap::ensure_type();
-            TreeViewChunkMap::ensure_type();
-            template::bind::<Self>(class);
-            template::bind_children::<Self>(
-                class,
-                CHILDREN.iter().flat_map(|&(name, count)| {
-                    let number = move |i| format!("{name}{i}");
-                    (count == 0).then(|| name.to_owned()).into_iter().chain((0..count).map(number))
-                }),
-            );
-        }
-
-        fn instance_init(obj: &InitializingObject<Self>) {
-            obj.init_template();
         }
     }
 
@@ -275,7 +356,7 @@ mod imp {
         }
 
         fn focus_pane(&self) -> Option<gtk::Widget> {
-            Some(self.obj().views()[self.focus_pane.get()?].clone().upcast())
+            Some(self.obj().trees()[self.focus_pane.get()?].view().clone().upcast())
         }
 
         fn next_diff(&self, direction: gdk::ScrollDirection) {
@@ -283,9 +364,8 @@ mod imp {
         }
 
         fn comparison(&self) -> Option<Comparison> {
-            let model = self.obj().model();
-            let root = model.iter_first();
-            let paths = root.map(|root| model.value_paths(&root)).unwrap_or_default();
+            let root = self.obj().store().root();
+            let paths = root.map(|root| root.paths()).unwrap_or_default();
             let files = paths.iter().map(|p| p.as_ref().map(gio::File::for_path)).collect();
             Some((RecentType::Folder, files))
         }
@@ -309,63 +389,14 @@ mod imp {
             obj.recompute_label();
         }
 
-        fn on_delete_event(&self) -> gtk::ResponseType {
-            if self.obj().is_copying() {
-                // The tab is closed when that is done.
-                self.close_later.set(true);
-                return gtk::ResponseType::Apply;
-            }
-            self.disconnect_settings();
-            self.base.scheduler.remove_all_tasks();
-            self.obj().emit_closed(0);
-            gtk::ResponseType::Ok
-        }
-    }
-
-    impl TemplateCallbacks for DirDiff {
-        fn callback(&self, handler: &str, args: &[glib::Value]) -> Option<glib::Value> {
-            let obj = self.obj();
-            // Some signals are emitted while the widgets are being created.
-            let widgets = self.widgets.get()?;
-            let view = args[0].get::<gtk::TreeView>().ok();
-            let pane = || widgets.treeview.iter().position(|v| Some(v) == view.as_ref());
-            let event = || args.get(1)?.get::<gdk::Event>().ok();
-            match handler {
-                "on_file_selected" => {
-                    let pane = args[1].get::<i32>().ok()? as usize;
-                    let file = args[2].get::<gio::File>().ok()?;
-                    *self.folders.borrow_mut().get_mut(pane)? = Some(file);
-                    obj.set_locations();
-                }
-                "on_linkmap_scroll_event" => {
-                    obj.next_diff(event()?.downcast_ref::<gdk::EventScroll>()?.direction());
-                }
-                "on_treeview_button_press_event" => {
-                    let menu = self.popup_menu.get()?;
-                    let is_done = tree::on_button_press(&view?, obj.views(), menu, &event()?);
-                    return Some(is_done.to_value());
-                }
-                "on_treeview_popup_menu" => {
-                    let is_done = tree::on_popup_menu(&view?, self.popup_menu.get()?);
-                    return Some(is_done.to_value());
-                }
-                "on_treeview_cursor_changed" => obj.on_cursor_changed(pane()?),
-                "on_treeview_focus_in_event" => obj.on_focus_in(pane()?),
-                "on_treeview_key_press_event" => {
-                    let key = event()?.downcast_ref::<gdk::EventKey>()?.keyval();
-                    return Some(obj.on_key_press(pane()?, key).to_value());
-                }
-                "on_treeview_row_activated" => obj.on_row_activated(pane()?, &args[1].get().ok()?),
-                "on_treeview_row_collapsed" => obj.on_row_collapsed(pane()?, &args[2].get().ok()?),
-                "on_treeview_row_expanded" => obj.on_row_expanded(pane()?, &args[2].get().ok()?),
-                _ => unreachable!("handler {handler}"),
-            }
-            None
+        fn on_delete_event(&self) -> CloseFuture {
+            let result = self.obj().close();
+            Box::pin(async move { result })
         }
     }
 
     impl DirDiff {
-        fn disconnect_settings(&self) {
+        pub(super) fn disconnect_settings(&self) {
             for handler in self.meld_settings_handlers.take() {
                 meld_settings().disconnect(handler);
             }
@@ -376,25 +407,12 @@ mod imp {
 
         /// Connect everything.  Only called once, by the constructor.
         pub(super) fn set_up(&self, num_panes: usize) {
-            fn all<C: IsA<glib::Object>, const N: usize>(
-                obj: &super::DirDiff,
-                name: &str,
-            ) -> [C; N] {
-                std::array::from_fn(|i| child(obj, &format!("{name}{i}")))
-            }
             let obj = &*self.obj();
-            let widgets = self.widgets.get_or_init(|| Widgets {
-                chunkmap: all(obj, "chunkmap"),
-                dummy_toolbar_linkmap: all(obj, "dummy_toolbar_linkmap"),
-                folder_label: all(obj, "folder_label"),
-                folder_open_button: all(obj, "folder_open_button"),
-                linkmap: all(obj, "linkmap"),
-                msgarea_mgr: all(obj, "msgarea_mgr"),
-                pane_actionbar: all(obj, "pane_actionbar"),
-                scrolledwindow: all(obj, "scrolledwindow"),
-                treeview: all(obj, "treeview"),
-                vbox: all(obj, "vbox"),
-            });
+            let grid = DiffGrid::default();
+            grid.set_hexpand(true);
+            grid.set_vexpand(true);
+            obj.append(&grid);
+            let widgets = self.widgets.get_or_init(|| Widgets::new(obj, &grid));
             bind_settings(
                 obj,
                 &[
@@ -406,9 +424,8 @@ mod imp {
                     ("ignore-blank-lines", "ignore-blank-lines"),
                 ],
             );
-            tree::remove_scroll_bindings();
             self.create_actions();
-            self.create_menus();
+            let _ = self.toolbar.set(create_toolbar());
 
             obj.create_name_filters();
             obj.create_text_filters();
@@ -427,28 +444,11 @@ mod imp {
                 connect("text-filters-changed", super::DirDiff::create_text_filters),
             ]);
 
-            // Because of how the grid is packed, there are two revealers for the overview.
-            for name in ["toolbar_sourcemap_revealer", "overview_map_revealer"] {
-                let revealer: gtk::Revealer = child(obj, name);
-                obj.bind_property("show-overview-map", &revealer, "reveal-child")
-                    .sync_create()
-                    .build();
+            for part in &widgets.overview {
+                obj.bind_property("show-overview-map", part, "reveal-child").sync_create().build();
             }
-            for (pane, map) in widgets.chunkmap.iter().enumerate() {
-                map.set_tag_func(move |model, row| {
-                    match model.downcast_ref::<DiffTreeStore>()?.state(row, pane)? {
-                        State::New => Some("insert"),
-                        State::Error => Some("error"),
-                        State::Modified => Some("replace"),
-                        _ => None,
-                    }
-                });
-            }
-
             obj.set_num_panes(num_panes);
-            let _ = self
-                .columns
-                .set(std::array::from_fn(|pane| create_columns(&widgets.treeview[pane], pane)));
+            let _ = self.columns.set(from_fn(|pane| create_columns(&widgets.tree[pane], pane)));
             for pane in 0..3 {
                 self.set_up_pane(pane);
             }
@@ -482,26 +482,79 @@ mod imp {
         fn set_up_pane(&self, pane: usize) {
             let obj = &*self.obj();
             let widgets = obj.widgets();
-            let selection = widgets.treeview[pane].selection();
-            selection.set_mode(gtk::SelectionMode::Multiple);
+            let tree = &widgets.tree[pane];
+            let connect = |f: fn(&super::DirDiff, usize)| {
+                let weak = obj.downgrade();
+                move || {
+                    if let Some(obj) = weak.upgrade() {
+                        f(&obj, pane);
+                    }
+                }
+            };
+            tree.connect_selected(connect(|obj, pane| {
+                if obj.trees().get(pane).is_some_and(|tree| tree.is_focused()) {
+                    obj.imp().focus_pane.set(Some(pane));
+                    obj.update_action_sensitivity();
+                    obj.on_cursor_changed(pane);
+                }
+            }));
+            tree.connect_focus(connect(super::DirDiff::on_focus_in));
             let weak = obj.downgrade();
-            selection.connect_changed(move |_| {
-                let Some(obj) = weak.upgrade() else { return };
-                if obj.views()[pane].is_focus() {
-                    guard(|| obj.update_action_sensitivity());
+            tree.connect_activated(move |row| {
+                if let Some(obj) = weak.upgrade() {
+                    obj.on_row_activated(pane, row);
                 }
             });
+            let weak = obj.downgrade();
+            tree.connect_key(move |key, modifiers| match weak.upgrade() {
+                Some(obj) => obj.on_key_press(pane, key, modifiers),
+                None => glib::Propagation::Proceed,
+            });
+            // Nothing remains selected in the other panes.
+            let clicked = connect(|obj, pane| {
+                let others = obj.trees().iter().enumerate().filter(|(i, _)| *i != pane);
+                others.for_each(|(_, tree)| tree.unselect_all());
+            });
+            tree.set_menu(&context_menu(), clicked);
+
+            let weak = obj.downgrade();
+            widgets.folder_open_button[pane].connect_file_selected(move |file| {
+                let Some(obj) = weak.upgrade() else { return };
+                if let Some(folder) = obj.imp().folders.borrow_mut().get_mut(pane) {
+                    *folder = Some(file.clone());
+                }
+                obj.set_locations();
+            });
+
             type Get = fn(&gtk::ScrolledWindow) -> gtk::Adjustment;
             let directions: [Get; 2] = [|w| w.vadjustment(), |w| w.hadjustment()];
             for adjustment in directions {
                 let weak = obj.downgrade();
-                adjustment(&widgets.scrolledwindow[pane]).connect_value_changed(move |changed| {
+                adjustment(tree.window()).connect_value_changed(move |changed| {
                     let Some(obj) = weak.upgrade() else { return };
                     obj.do_to_others(pane, |other| {
-                        let window = &obj.widgets().scrolledwindow[other];
+                        let window = obj.widgets().tree[other].window();
                         adjustment(window).set_value(changed.value().trunc());
                     });
                 });
+            }
+            if let Some(map) = widgets.linkmap.get(pane) {
+                let scroll = gtk::EventControllerScroll::new(
+                    gtk::EventControllerScrollFlags::VERTICAL
+                        | gtk::EventControllerScrollFlags::DISCRETE,
+                );
+                let weak = obj.downgrade();
+                scroll.connect_scroll(move |_, _, dy| {
+                    let direction = match dy {
+                        dy if dy < 0.0 => gdk::ScrollDirection::Up,
+                        _ => gdk::ScrollDirection::Down,
+                    };
+                    if let Some(obj) = weak.upgrade() {
+                        guard(|| obj.next_diff(direction));
+                    }
+                    glib::Propagation::Stop
+                });
+                map.add_controller(scroll);
             }
         }
 
@@ -519,9 +572,7 @@ mod imp {
                 group.add_action(&action);
             };
             add("find", |obj| {
-                if let Some(pane) = obj.imp().focus_pane.get() {
-                    obj.views()[pane].emit_start_interactive_search();
-                }
+                obj.widgets().search.open();
             });
             add("folder-collapse", super::DirDiff::collapse_recursively);
             add("folder-compare", super::DirDiff::compare_selected);
@@ -533,11 +584,11 @@ mod imp {
                 obj.imp().folders.borrow_mut().reverse();
                 obj.refresh();
             });
-            add("folder-delete", super::DirDiff::delete_selected);
+            add("folder-delete", |obj| spawn(super::DirDiff::delete_selected(obj.downgrade())));
             add("folder-expand", |obj| {
-                let Some((pane, paths)) = obj.selected() else { return };
-                for path in paths {
-                    obj.views()[pane].expand_row(&path, true);
+                let Some((_, rows)) = obj.selected() else { return };
+                for row in rows {
+                    obj.store().expand_all(&row);
                 }
             });
             add("next-change", |obj| obj.next_diff(gdk::ScrollDirection::Down));
@@ -553,9 +604,7 @@ mod imp {
                 let files = obj.selected_files();
                 if !files.is_empty() {
                     let lines: Vec<_> = files.iter().map(|f| f.to_string_lossy()).collect();
-                    let clipboard = gtk::Clipboard::get(&gdk::SELECTION_CLIPBOARD);
-                    clipboard.set_text(&lines.join("\n"));
-                    clipboard.store();
+                    obj.clipboard().set_text(&lines.join("\n"));
                 }
             });
 
@@ -585,70 +634,100 @@ mod imp {
                 obj.imp().base.set_action_state("show-overview-map", obj.show_overview_map());
             });
         }
-
-        fn create_menus(&self) {
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/dirdiff-menus.ui");
-            if let Some(model) = builder.object::<gio::Menu>("dirdiff-context-menu") {
-                let menu = gtk::Menu::from_model(&model);
-                attach_menu(&menu, &*self.obj());
-                let _ = self.popup_menu.set(menu);
-            }
-            let builder =
-                gtk::Builder::from_resource("/io/github/peniwize/Oxymeld/ui/dirdiff-actions.ui");
-            if let Some(toolbar) = builder.object::<gtk::Widget>("view-toolbar") {
-                let _ = self.toolbar.set(toolbar);
-            }
-        }
     }
 }
 
-fn create_columns(view: &gtk::TreeView, pane: usize) -> Columns {
-    let mut columns = Columns::new();
-    let mut add = |name, title: &str, pack: &dyn Fn(&TreeViewColumn)| {
-        let column = TreeViewColumn::new();
-        column.set_title(title);
-        column.set_resizable(true);
-        pack(&column);
-        view.append_column(&column);
-        columns.push((name, column));
+fn context_menu() -> gio::Menu {
+    let sections: [&[(&str, &str)]; 5] = [
+        &[("_Compare Selected Files", "view.folder-compare")],
+        &[
+            ("_Mark Selected File", "view.folder-mark"),
+            ("Compare _with Marked File", "view.folder-compare-marked"),
+        ],
+        &[
+            ("Copy to _Left", "view.folder-copy-left"),
+            ("Copy to _Right", "view.folder-copy-right"),
+            ("_Delete Selected", "view.folder-delete"),
+        ],
+        &[
+            ("Collapse Recursively", "view.folder-collapse"),
+            ("Expand Recursively", "view.folder-expand"),
+        ],
+        &[("_Open Externally", "view.open-external"), ("_Copy File Paths", "view.copy-file-paths")],
+    ];
+    let model = gio::Menu::new();
+    for section in sections {
+        let items: Vec<_> = section.iter().map(|(label, action)| (tr(label), *action)).collect();
+        model.append_section(None, &menu(&items));
+    }
+    model
+}
+
+fn create_toolbar() -> gtk::Widget {
+    let button = |icon: &str, action: &str, tooltip: &str| {
+        gtk::Button::builder()
+            .icon_name(icon)
+            .action_name(action)
+            .tooltip_text(tooltip)
+            .focus_on_click(false)
+            .build()
     };
-    add("name", &tr("Name"), &|column| {
-        let (icon, text) = (EmblemCellRenderer::default(), gtk::CellRendererText::new());
-        TreeViewColumnExt::pack_start(column, &icon, false);
-        TreeViewColumnExt::pack_start(column, &text, true);
-        tree::set_name_cell_data(column, &icon, &text, pane);
-    });
-    let show = |column: &TreeViewColumn,
-                cell: gtk::CellRenderer,
-                expand,
-                set: fn(&gtk::CellRenderer, &Pane)| {
-        TreeViewColumnExt::pack_start(column, &cell, expand);
-        tree::set_cell_data(column, &cell, pane, set);
+    let copy = gtk::Box::builder().homogeneous(true).css_classes(["linked"]).build();
+    copy.append(&button("go-previous-symbolic", "view.folder-copy-left", &tr("Copy to left")));
+    copy.append(&button("go-next-symbolic", "view.folder-copy-right", &tr("Copy to right")));
+    let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    toolbar.append(&copy);
+    toolbar.append(&button("user-trash-symbolic", "view.folder-delete", &tr("Delete selected")));
+    toolbar.upcast()
+}
+
+/// The names and titles of the columns after the name, in the order of `details`
+const COLUMNS: [(&str, &str, f32); 4] = [
+    ("size", "Size", 1.0),
+    ("modification time", "Modification time", 0.0),
+    ("iso-time", "Modification time (ISO)", 0.0),
+    ("permissions", "Permissions", 0.0),
+];
+
+/// The text of a column.  Rows without a file have none.
+#[doc(hidden)]
+pub fn detail(pane: &crate::tree::Pane, column: usize) -> String {
+    if pane.path.is_none() {
+        return String::new();
+    }
+    match column {
+        0 => format_size(pane.size),
+        1 => time(pane.time, format_date),
+        2 => time(pane.time, format_iso_date),
+        _ => format_mode(pane.mode),
+    }
+}
+
+fn create_columns(tree: &FileTree, pane: usize) -> Columns {
+    let mut index = 0..;
+    let create = |(name, title, xalign): (_, &str, _)| {
+        let i = index.next().unwrap();
+        let column = text_column(&tr(title), xalign, move |label, row| {
+            label.set_text(&detail(&row.pane(pane), i));
+        });
+        tree.view().append_column(&column);
+        (name, column)
     };
-    let set_time =
-        |cell: &gtk::CellRenderer, pane: &Pane| cell.set_property("timestamp", pane.time);
-    add("size", &tr("Size"), &|column| {
-        let cell: CellRendererByteSize = glib::Object::new();
-        show(column, cell.upcast(), true, |cell, pane| cell.set_property("bytesize", pane.size));
-    });
-    add("modification time", &tr("Modification time"), &|column| {
-        show(column, glib::Object::new::<CellRendererDate>().upcast(), true, set_time);
-    });
-    add("iso-time", &tr("Modification time (ISO)"), &|column| {
-        show(column, glib::Object::new::<CellRendererISODate>().upcast(), true, set_time);
-    });
-    add("permissions", &tr("Permissions"), &|column| {
-        let cell: CellRendererFileMode = glib::Object::new();
-        show(column, cell.upcast(), false, |cell, pane| cell.set_property("file-mode", pane.mode));
-    });
-    columns
+    COLUMNS.map(create).into()
+}
+
+fn time(timestamp: f64, format: fn(f64) -> String) -> String {
+    if timestamp <= MISSING_TIMESTAMP {
+        String::new()
+    } else {
+        format(timestamp)
+    }
 }
 
 glib::wrapper! {
     pub struct DirDiff(ObjectSubclass<imp::DirDiff>)
         @extends gtk::Box, gtk::Widget,
-        @implements MeldDoc, gtk::Buildable, gtk::Orientable;
+        @implements MeldDoc, gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget, gtk::Orientable;
 }
 
 impl DirDiff {
@@ -656,7 +735,6 @@ impl DirDiff {
         debug_assert!((1..=3).contains(&num_panes));
         let doc: Self = glib::Object::new();
         doc.imp().set_up(num_panes);
-        doc.show();
         doc
     }
 
@@ -667,8 +745,7 @@ impl DirDiff {
 
     /// Open a comparison for each differing file.  Runs as a task.
     pub fn auto_compare(&self) {
-        let model = self.model();
-        for row in model.state_rows(&[State::Modified, State::Conflict]) {
+        for row in self.store().state_rows(&[State::Modified, State::Conflict]) {
             self.compare_row(&row);
         }
     }
@@ -678,8 +755,9 @@ impl DirDiff {
     }
 
     /// The views of the panes that are shown.
-    fn views(&self) -> &[gtk::TreeView] {
-        &self.widgets().treeview[..self.num_panes()]
+    #[doc(hidden)]
+    pub fn trees(&self) -> &[FileTree] {
+        &self.widgets().tree[..self.num_panes()]
     }
 
     fn num_panes(&self) -> usize {
@@ -688,8 +766,8 @@ impl DirDiff {
 
     /// The tree, of which there is a new one if the number of panes changes.
     #[doc(hidden)]
-    pub fn model(&self) -> DiffTreeStore {
-        self.imp().model.borrow().clone().expect("set by the constructor")
+    pub fn store(&self) -> FileStore {
+        self.imp().store.borrow().clone().expect("set by the constructor")
     }
 
     fn set_num_panes(&self, num_panes: usize) {
@@ -697,58 +775,60 @@ impl DirDiff {
         if num_panes == self.num_panes() || !(1..=3).contains(&num_panes) {
             return;
         }
-        let model = DiffTreeStore::new(num_panes, &[]);
+        let store = FileStore::new(num_panes);
         let weak = self.downgrade();
-        model.connect_row_deleted(move |model, path| {
+        store.list().connect_items_changed(move |_, _, _, _| {
             if let Some(obj) = weak.upgrade() {
-                guard(|| obj.on_row_deleted(model, path));
+                obj.redraw_maps();
             }
         });
         let widgets = self.widgets();
         imp.focus_pane.set(imp.focus_pane.get().filter(|&pane| pane < num_panes));
-        for (pane, view) in widgets.treeview.iter().enumerate() {
-            if pane < num_panes {
-                tree::set_model(view, &model);
-            } else {
-                view.set_model(None::<&DiffTreeStore>);
-            }
+        for (pane, tree) in widgets.tree.iter().enumerate() {
+            tree.set_store((pane < num_panes).then_some(&store));
         }
-        imp.model.replace(Some(model));
+        imp.store.replace(Some(store));
 
-        let show = |widgets: &[gtk::Widget], count: usize| {
+        fn show<W: IsA<gtk::Widget>>(widgets: &[W], count: usize) {
             for (i, widget) in widgets.iter().enumerate() {
                 widget.set_visible(i < count);
             }
-        };
+        }
         show(&widgets.vbox, num_panes);
         show(&widgets.pane_actionbar, num_panes);
-        show(&widgets.chunkmap.each_ref().map(|w| w.clone().upcast()), num_panes);
+        show(&widgets.chunkmap, num_panes);
         show(&widgets.linkmap, num_panes - 1);
         show(&widgets.dummy_toolbar_linkmap, num_panes - 1);
         imp.base.num_panes.set(num_panes);
+    }
+
+    fn redraw_maps(&self) {
+        self.widgets().chunkmap.iter().for_each(|map| map.redraw());
     }
 
     fn update_columns(&self) {
         let Some(columns) = self.imp().columns.get() else { return };
         let configured = settings().get::<Vec<(String, bool)>>("folder-columns");
         let has_extra_columns = configured.iter().any(|(_, visible)| *visible);
-        for (view, columns) in self.widgets().treeview.iter().zip(columns) {
-            let mut last = view.column(0);
+        for (tree, columns) in self.widgets().tree.iter().zip(columns) {
+            // The name is always first.
+            let mut position = 1;
             for (name, visible) in &configured {
                 let Some((_, column)) = columns.iter().find(|(n, _)| n == name) else {
-                    glib::g_info!("oxymeld", "Invalid column {name} in settings");
+                    if name != "name" {
+                        glib::g_info!("oxymeld", "Invalid column {name} in settings");
+                    }
                     continue;
                 };
                 column.set_visible(*visible);
-                view.move_column_after(column, last.as_ref());
-                last = Some(column.clone());
+                tree.view().insert_column(position, column);
+                position += 1;
             }
-            let is_missing =
-                |name: &str| name != "name" && !configured.iter().any(|(n, _)| n == name);
+            let is_missing = |name: &str| !configured.iter().any(|(n, _)| n == name);
             for (_, column) in columns.iter().filter(|(name, _)| is_missing(name)) {
                 column.set_visible(false);
             }
-            view.set_headers_visible(has_extra_columns);
+            tree.set_header_visible(has_extra_columns);
         }
     }
 
@@ -838,28 +918,31 @@ impl DirDiff {
             button.set_file(folder.clone());
         }
 
-        imp.current_path.replace(None);
+        imp.near.clear();
         imp.marked.replace(None);
-        let model = self.model();
-        model.clear();
         for area in &widgets.msgarea_mgr {
             area.clear();
         }
-        let root = model.add_entries(None, &locations);
-        self.on_focus_in(0);
+        let root = TreeRow::for_paths(&locations);
+        // The focus stays in the pane where it is.
+        let focused = self.focused_pane();
+        self.store().set_root(&root);
+        if let Some(pane) = focused {
+            self.trees()[pane].focus_on(&root);
+        }
+        self.on_focus_in(focused.unwrap_or(0));
         self.update_row_state(&root);
         self.recompute_label();
         self.recursively_update(&root);
     }
 
     fn recompute_label(&self) {
-        let model = self.model();
-        let Some(root) = model.iter_first() else { return };
+        let Some(root) = self.store().root() else { return };
         let name = |path: Option<OsString>| match path.filter(|p| !p.is_empty()) {
             Some(path) => path.to_string_lossy().into_owned(),
             None => tr("No folder"),
         };
-        let mut names: Vec<String> = model.value_paths(&root).into_iter().map(name).collect();
+        let mut names: Vec<String> = root.paths().into_iter().map(name).collect();
         let custom = self.imp().custom_labels.borrow().clone();
         let short_names = if custom.is_empty() {
             shorten_names(&names)
@@ -886,27 +969,26 @@ impl DirDiff {
     }
 
     fn focused_pane(&self) -> Option<usize> {
-        self.views().iter().position(|view| view.is_focus())
+        self.trees().iter().position(|tree| tree.is_focused())
     }
 
     /// The focused pane and the selected rows; None if there are no such.
-    fn selected(&self) -> Option<(usize, Vec<TreePath>)> {
-        let pane = self.focused_pane()?;
-        let (paths, _) = self.views()[pane].selection().selected_rows();
-        (!paths.is_empty()).then_some((pane, paths))
+    fn selected(&self) -> Option<(usize, Vec<TreeRow>)> {
+        // The focus can be in a menu or on a button.
+        let pane = self.focused_pane().or(self.imp().focus_pane.get())?;
+        let rows = self.trees().get(pane)?.selected();
+        (!rows.is_empty()).then_some((pane, rows))
     }
 
     fn selected_files(&self) -> Vec<OsString> {
-        let Some((pane, paths)) = self.selected() else { return Vec::new() };
-        let model = self.model();
-        let file = |path| model.value_path(&model.iter(path)?, pane).filter(|f| !f.is_empty());
-        paths.iter().filter_map(file).collect()
+        let Some((pane, rows)) = self.selected() else { return Vec::new() };
+        rows.iter().filter_map(|row| row.path(pane).filter(|f| !f.is_empty())).collect()
     }
 
     fn update_action_sensitivity(&self) {
         let imp = self.imp();
         let set = |action, enabled| imp.base.set_action_enabled(action, enabled);
-        let Some((pane, paths)) = self.selected() else {
+        let Some((pane, rows)) = self.selected() else {
             for action in [
                 "folder-collapse",
                 "folder-compare",
@@ -922,14 +1004,10 @@ impl DirDiff {
             }
             return;
         };
-        let model = self.model();
-        let exists = |path: &TreePath| {
-            let state = model.iter(path).and_then(|row| model.state(&row, pane));
-            !matches!(state, Some(State::Error | State::NonExist))
-        };
-        let is_valid = !self.is_busy() && paths.iter().all(exists);
-        let single_row = if let [path] = &paths[..] { model.iter(path) } else { None };
-        let is_foldable = single_row.is_some_and(|row| model.iter_has_child(&row));
+        let exists =
+            |row: &TreeRow| !matches!(row.state(pane), Some(State::Error | State::NonExist));
+        let is_valid = !self.is_busy() && rows.iter().all(exists);
+        let is_foldable = matches!(&rows[..], [row] if row.has_children());
         let marked_pane = imp.marked.borrow().as_ref().map(|m| m.pane);
 
         set("folder-collapse", is_foldable);
@@ -944,69 +1022,89 @@ impl DirDiff {
         set("open-external", is_valid);
     }
 
-    fn on_row_deleted(&self, model: &DiffTreeStore, path: &TreePath) {
+    /// Remove a row.  If the cursor is on it, then the row at its place gets the cursor.
+    ///
+    /// That row is not selected, so that nothing is deleted when Delete is pressed again.
+    fn remove_row(&self, row: &TreeRow) {
         let imp = self.imp();
-        let is_current = imp.current_path.borrow().as_ref() == Some(path);
-        if is_current {
-            let new = refocus_deleted_path(model, path);
-            imp.current_path.replace(new.clone());
-            if let (Some(new), Some(pane)) = (new, imp.focus_pane.get()) {
-                set_cursor(&self.views()[pane], &new);
+        let place = row.place();
+        let is_current = imp.near.current().as_ref() == Some(row);
+        if row.is_root() {
+            let focused = self.focused_pane();
+            self.store().clear();
+            if let Some(pane) = focused {
+                self.trees()[pane].window().grab_focus();
+            }
+            return;
+        }
+        row.remove();
+        if let Some(pane) = imp.focus_pane.get().filter(|_| is_current) {
+            if let Some(new) = self.store().nearest(&place) {
+                self.trees()[pane].move_focus(&new);
             }
         }
-        imp.row_expansions.borrow_mut().clear();
     }
 
     fn on_cursor_changed(&self, pane: usize) {
         let imp = self.imp();
-        let Some(view) = self.views().get(pane) else { return };
-        let model = self.model();
-        if model.iter_first().is_none() {
-            return;
-        }
-        let set_enabled = |previous, next| {
-            imp.base.set_action_enabled("previous-change", previous);
-            imp.base.set_action_enabled("next-change", next);
-        };
-        let Some(cursor) = TreeViewExt::cursor(view).0 else {
-            set_enabled(false, false);
-            imp.current_path.replace(None);
-            return;
-        };
-        // Recalculation is forced after loading and after changes of the tree.  Otherwise it is
-        // not needed if the cursor stays between two changes, and was not on one.
-        let is_forced = imp.force_cursor_recalculate.replace(false);
-        let old = imp.current_path.borrow().as_ref().and_then(|path| model.iter(path));
-        let old_state = old.and_then(|row| model.state(&row, 0));
-        let was_on_change =
-            !matches!(old_state, Some(State::Normal | State::NoChange | State::Empty));
-        let is_after = imp.prev_path.borrow().as_ref().is_none_or(|prev| *prev < cursor);
-        let is_before = imp.next_path.borrow().as_ref().is_none_or(|next| cursor < *next);
-        if is_forced || was_on_change || !is_after || !is_before {
-            let (previous, next) = model.find_previous_next_diff(&cursor);
-            set_enabled(previous.is_some(), next.is_some());
-            imp.prev_path.replace(previous);
-            imp.next_path.replace(next);
-        }
-        imp.current_path.replace(Some(cursor));
+        let Some(tree) = self.trees().get(pane) else { return };
+        // Recalculation is forced after loading and after changes of the tree.
+        imp.near.update(tree.cursor(), imp.force_cursor_recalculate.replace(false));
+        imp.base.set_action_enabled("previous-change", imp.near.previous.borrow().is_some());
+        imp.base.set_action_enabled("next-change", imp.near.next.borrow().is_some());
+    }
+
+    /// Find the changes around the cursor again, because the tree has been changed.
+    fn recalculate_cursor(&self) {
+        self.imp().force_cursor_recalculate.set(true);
+        self.on_cursor_changed(self.imp().focus_pane.get().unwrap_or(0));
     }
 
     fn on_focus_in(&self, pane: usize) {
         self.imp().focus_pane.set(Some(pane));
         self.update_action_sensitivity();
-        emit_cursor_changed(&self.widgets().treeview[pane]);
+        self.on_cursor_changed(pane);
     }
 
-    fn on_key_press(&self, pane: usize, key: gdk::keys::Key) -> bool {
-        let target = match key {
-            gdk::keys::constants::Left => pane.checked_sub(1),
-            gdk::keys::constants::Right => Some(pane + 1).filter(|&p| p < self.num_panes()),
-            _ => return false,
+    fn on_key_press(
+        &self,
+        pane: usize,
+        key: gdk::Key,
+        modifiers: gdk::ModifierType,
+    ) -> glib::Propagation {
+        use gdk::ModifierType as Modifier;
+        let cursor = || self.trees()[pane].cursor();
+        let activate = |action| {
+            // Nothing happens if the action is disabled.
+            let _ = self.activate_action(action, None);
         };
-        if let Some(target) = target {
-            self.change_focused_tree(pane, target);
+        match (key, modifiers) {
+            (gdk::Key::Left, Modifier::NO_MODIFIER_MASK) => {
+                if let Some(target) = pane.checked_sub(1) {
+                    self.change_focused_tree(pane, target);
+                }
+            }
+            (gdk::Key::Right, Modifier::NO_MODIFIER_MASK) => {
+                if pane + 1 < self.num_panes() {
+                    self.change_focused_tree(pane, pane + 1);
+                }
+            }
+            (gdk::Key::Return | gdk::Key::KP_Enter, Modifier::NO_MODIFIER_MASK) => {
+                activate("view.folder-compare");
+            }
+            (gdk::Key::Delete | gdk::Key::KP_Delete, Modifier::NO_MODIFIER_MASK) => {
+                activate("view.folder-delete");
+            }
+            (gdk::Key::plus | gdk::Key::KP_Add, _) | (gdk::Key::Right, Modifier::SHIFT_MASK) => {
+                cursor().iter().for_each(|row| self.store().expand(row));
+            }
+            (gdk::Key::minus | gdk::Key::KP_Subtract, _)
+            | (gdk::Key::Left, Modifier::SHIFT_MASK) => {
+                cursor().iter().for_each(|row| self.store().collapse(row));
+            }
+            _ => return glib::Propagation::Proceed,
         }
-        true
+        glib::Propagation::Stop
     }
 
     fn change_pane(&self, distance: usize) {
@@ -1016,24 +1114,16 @@ impl DirDiff {
     }
 
     fn change_focused_tree(&self, old: usize, new: usize) {
-        let (old, new) = (&self.views()[old], &self.views()[new]);
-        let (paths, _) = old.selection().selected_rows();
-        old.selection().unselect_all();
-        new.grab_focus();
-        new.selection().unselect_all();
-        if let Some(first) = paths.first() {
-            set_cursor(new, first);
-            for path in &paths {
-                new.selection().select_path(path);
-            }
-        }
-        emit_cursor_changed(new);
+        let (old, new) = (&self.trees()[old], &self.trees()[new]);
+        let rows = old.selected();
+        old.unselect_all();
+        // Before it gets the focus, so that it has the right row then.
+        new.select(&rows);
+        new.view().grab_focus();
     }
 
-    fn on_row_activated(&self, pane: usize, path: &TreePath) {
-        let model = self.model();
-        let Some(row) = model.iter(path) else { return };
-        let files = model.value_paths(&row);
+    fn on_row_activated(&self, pane: usize, row: &TreeRow) {
+        let files = row.paths();
         // For a missing file use the next one that exists.
         let exists = |&p: &usize| {
             files.get(p).and_then(Option::as_ref).is_some_and(|f| Path::new(f).exists())
@@ -1042,63 +1132,22 @@ impl DirDiff {
         let Some(file) = order.into_iter().find(exists).and_then(|p| files[p].as_ref()) else {
             return;
         };
-        let view = &self.views()[pane];
         if isfile(file) {
-            self.compare_row(&row);
+            self.compare_row(row);
         } else if isdir(file) {
-            if view.row_expanded(path) {
-                view.collapse_row(path);
-            } else {
-                view.expand_row(path, false);
-            }
+            self.store().toggle(row);
         }
-    }
-
-    /// The rows in `row_expansions` that are below `path`.
-    fn expansions_below(&self, path: &TreePath) -> Vec<Vec<i32>> {
-        let parent = path.indices();
-        let expansions = self.imp().row_expansions.borrow();
-        let below = expansions.range(parent.clone()..).skip_while(|p| **p == parent);
-        below.take_while(|p| p.starts_with(&parent)).cloned().collect()
-    }
-
-    fn on_row_expanded(&self, pane: usize, path: &TreePath) {
-        let view = &self.views()[pane];
-        let depth = path.indices().len() + 1;
-        for child in self.expansions_below(path).iter().filter(|p| p.len() == depth) {
-            view.expand_row(&TreePath::from_indicesv(child), false);
-        }
-        self.imp().row_expansions.borrow_mut().insert(path.indices());
-        self.do_to_others(pane, |other| {
-            self.views()[other].expand_row(path, false);
-        });
-    }
-
-    fn on_row_collapsed(&self, pane: usize, path: &TreePath) {
-        self.imp().row_expansions.borrow_mut().remove(&path.indices());
-        self.do_to_others(pane, |other| {
-            self.views()[other].collapse_row(path);
-        });
     }
 
     fn collapse_recursively(&self) {
-        let Some((pane, paths)) = self.selected() else { return };
-        let (view, root) = (&self.views()[pane], &paths[0]);
-        let mut expanded = Vec::new();
-        view.map_expanded_rows(|_, path| {
-            if path == root || path.is_descendant(root) {
-                expanded.push(path.clone());
-            }
-        });
-        for path in expanded.iter().rev() {
-            view.collapse_row(path);
+        if let Some((_, rows)) = self.selected() {
+            self.store().collapse_all(&rows[0]);
         }
     }
 
     /// Open a comparison of the files or folders of a row.
-    fn compare_row(&self, row: &TreeIter) {
-        let paths: Vec<OsString> =
-            self.model().value_paths(row).into_iter().map(Option::unwrap_or_default).collect();
+    fn compare_row(&self, row: &TreeRow) {
+        let paths: Vec<OsString> = row.paths().into_iter().map(Option::unwrap_or_default).collect();
         let Some(first) = paths.iter().find(|p| Path::new(p).exists()) else { return };
         let is_same_kind = match (isfile(first), isdir(first)) {
             (true, _) => isfile,
@@ -1110,48 +1159,36 @@ impl DirDiff {
     }
 
     fn compare_selected(&self) {
-        let Some((_, paths)) = self.selected() else { return };
-        let model = self.model();
-        // Showing the first comparison may change the selection, but not the tree.
-        for row in paths.iter().filter_map(|path| model.iter(path)) {
+        // Showing the first comparison may change the selection.
+        for row in self.selected().map(|(_, rows)| rows).unwrap_or_default() {
             self.compare_row(&row);
         }
     }
 
     fn mark_selected(&self) {
-        let Some((pane, paths)) = self.selected() else { return };
-        let model = self.model();
+        let Some((pane, rows)) = self.selected() else { return };
         // With several selected rows, the first one is assumed to be meant.
-        let (Some(row), Some(reference)) =
-            (model.iter(&paths[0]), gtk::TreeRowReference::new(&model, &paths[0]))
-        else {
-            return;
-        };
-        if model.value_path(&row, pane).is_none() {
+        let row = rows[0].clone();
+        if row.path(pane).is_none() {
             return;
         }
-        let mut changed = vec![paths[0].clone()];
-        let old = self.imp().marked.replace(Some(Marker { pane, row: reference }));
-        if let Some((old_pane, path)) = old.and_then(|old| Some((old.pane, old.row.path()?))) {
-            if let Some(row) = model.iter(&path) {
-                model.update(&row, |panes| panes[old_pane].is_marked = false);
-                changed.push(path);
-            }
+        let mut changed = vec![row.clone()];
+        let old = self.imp().marked.replace(Some(Marker { pane, row: row.clone() }));
+        if let Some(old) = old.filter(|old| old.row.is_in_tree()) {
+            old.row.update(|panes| panes[old.pane].is_marked = false);
+            changed.push(old.row);
         }
-        model.update(&row, |panes| panes[pane].is_marked = true);
-        self.update_rows_later(&changed);
+        row.update(|panes| panes[pane].is_marked = true);
+        self.update_rows_later(changed);
+        self.update_action_sensitivity();
     }
 
     /// Compare the selected file with the marked one, which can have another name.
     fn compare_marked(&self) {
-        let Some((pane, paths)) = self.selected() else { return };
-        let model = self.model();
-        let marked =
-            self.imp().marked.borrow().as_ref().and_then(|m| Some((m.pane, m.row.path()?)));
-        let Some((marked_pane, marked_path)) = marked else { return };
-        let file = |path: &TreePath, pane| model.value_path(&model.iter(path)?, pane);
-        let mut files =
-            [(marked_pane, file(&marked_path, marked_pane)), (pane, file(&paths[0], pane))];
+        let Some((pane, rows)) = self.selected() else { return };
+        let marked = self.imp().marked.borrow();
+        let Some(marked) = marked.as_ref().filter(|m| m.row.is_in_tree()) else { return };
+        let mut files = [(marked.pane, marked.row.path(marked.pane)), (pane, rows[0].path(pane))];
         // In the order of the panes, whichever is the marked one
         files.sort_by_key(|(pane, _)| *pane);
         // None for a row with a message
@@ -1166,50 +1203,48 @@ impl DirDiff {
 
     fn next_diff(&self, direction: gdk::ScrollDirection) {
         let imp = self.imp();
-        let path = match direction {
-            gdk::ScrollDirection::Up => &imp.prev_path,
-            _ => &imp.next_path,
+        // The tree may have been changed.
+        self.recalculate_cursor();
+        let row = match direction {
+            gdk::ScrollDirection::Up => &imp.near.previous,
+            _ => &imp.near.next,
         };
-        let Some(path) = path.borrow().clone() else {
+        let Some(row) = row.borrow().clone() else {
             self.error_bell();
             return;
         };
-        let view = &self.views()[imp.focus_pane.get().unwrap_or(0)];
-        view.expand_to_path(&path);
-        set_cursor(view, &path);
+        self.store().expand(&row);
+        self.trees()[imp.focus_pane.get().unwrap_or(0)].set_cursor(&row);
     }
 
     /// Update the state of a file that has been saved in another tab.
     fn on_file_changed(&self, changed: &OsStr) {
-        let model = self.model();
-        let Some(root) = model.iter_first() else { return };
+        let Some(root) = self.store().root() else { return };
         let mut rows = Vec::new();
         for pane in 0..self.num_panes() {
-            let Some(folder) = model.value_path(&root, pane) else { continue };
+            let Some(folder) = root.path(pane) else { continue };
             let Ok(relative) = Path::new(changed).strip_prefix(&folder) else { continue };
             // Follow the parts of the path through the tree.
-            let mut row = Some(root);
+            let mut row = Some(root.clone());
             for part in relative {
-                let has_name =
-                    |r: &TreeIter| model.value_path(r, pane).is_some_and(|p| basename(&p) == part);
-                let next = |r: &TreeIter| next_sibling(&model, r);
-                let first = row.and_then(|row| model.iter_children(Some(&row)));
-                row = std::iter::successors(first, next).find(has_name);
+                let has_name = |r: &TreeRow| r.path(pane).is_some_and(|p| basename(&p) == part);
+                row = row.and_then(|row| row.children().find(has_name));
             }
-            if let Some(path) = row.and_then(|row| model.path(&row)) {
-                if !rows.contains(&path) {
-                    rows.push(path);
-                }
-            }
+            rows.extend(row.filter(|row| !rows.contains(row)));
         }
-        self.update_rows_later(&rows);
+        self.update_rows_later(rows);
     }
-}
 
-fn emit_cursor_changed(view: &gtk::TreeView) {
-    view.emit_by_name::<()>("cursor-changed", &[]);
-}
-
-fn set_cursor(view: &gtk::TreeView, path: &TreePath) {
-    TreeViewExt::set_cursor(view, path, None::<&TreeViewColumn>, false);
+    fn close(&self) -> CloseResult {
+        let imp = self.imp();
+        if self.is_copying() {
+            // The tab is closed when that is done.
+            imp.close_later.set(true);
+            return CloseResult::Saving;
+        }
+        imp.disconnect_settings();
+        imp.base.scheduler.remove_all_tasks();
+        self.emit_closed(0);
+        CloseResult::Closed
+    }
 }

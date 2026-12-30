@@ -21,16 +21,14 @@
 
 use super::compare::{row_info, Comparer, Item, RowInfo};
 use super::scan::{ComparisonOptions, Listing, Message, Problems, Scan};
-use super::{set_cursor, DirDiff};
-use crate::tree::{DiffTreeStore, Pane, State};
+use super::DirDiff;
+use crate::tree::{Pane, State, TreeRow};
 use gtk::glib::{self, markup_escape_text, WeakRef};
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
-use gtk::{TreeIter, TreePath, TreeRowReference};
 use oxymeld_core::i18n::tr;
 use oxymeld_core::task::{pause, Step};
 use oxymeld_vc::ospath::{basename, join};
-use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -108,76 +106,57 @@ impl Drop for CancelOnDrop {
 /// being scanned, and nothing can be copied any more.
 struct RunningScan {
     obj: WeakRef<DirDiff>,
-    root: Option<TreeRowReference>,
+    root: TreeRow,
 }
 
 impl Drop for RunningScan {
     fn drop(&mut self) {
         let Some(obj) = self.obj.upgrade() else { return };
         obj.imp().scans.set(obj.imp().scans.get().saturating_sub(1));
-        let model = obj.model();
-        let path = self.root.as_ref().and_then(|r| r.path());
-        if let Some(root) = path.and_then(|path| model.iter(&path)) {
-            obj.update_row_state(&root);
+        if self.root.is_in_tree() {
+            obj.update_row_state(&self.root);
         }
     }
 }
 
-/// The folders in a folder that are still to be filled, from top to bottom.
-struct Frame {
-    path: Vec<i32>,
-    /// Position of the next folder in the parent
-    position: i32,
-    folders: std::vec::IntoIter<TreeIter>,
-}
-
-/// The state of a scan.  The rows in it remain valid, since only the scan removes rows: anything
+/// The state of a scan.  Its rows remain in the tree, since only the scan removes rows: anything
 /// else that does so stops the scans first.
 struct Progress {
-    /// The folder that the scan started with, until it is filled
-    root: Option<TreeIter>,
-    root_path: Vec<i32>,
-    frames: Vec<Frame>,
-    expanded: BTreeSet<Vec<i32>>,
+    /// For each folder, from the root on, the folders in it that are still to be filled
+    folders: Vec<std::vec::IntoIter<TreeRow>>,
+    expanded: Vec<TreeRow>,
 }
 
 impl Progress {
     /// The next folder to fill.
-    fn next(&mut self) -> Option<(TreeIter, Vec<i32>)> {
-        if let Some(root) = self.root.take() {
-            return Some((root, self.root_path.clone()));
-        }
-        while let Some(frame) = self.frames.last_mut() {
-            if let Some(folder) = frame.folders.next() {
-                let mut path = frame.path.clone();
-                path.push(frame.position);
-                frame.position += 1;
-                return Some((folder, path));
+    fn next(&mut self) -> Option<TreeRow> {
+        while let Some(folders) = self.folders.last_mut() {
+            if let Some(folder) = folders.next() {
+                return Some(folder);
             }
-            self.frames.pop();
+            self.folders.pop();
         }
         None
     }
+}
 
-    /// Remove an empty folder, and those above it that are empty then.
-    fn prune(&mut self, model: &DiffTreeStore, folder: TreeIter) {
-        let mut row = folder;
-        while !model.iter_has_child(&row) {
-            // The root is always there.
-            let Some(parent) = model.iter_parent(&row) else {
-                model.add_empty(Some(&row), EMPTY);
-                return;
-            };
-            model.remove(&row);
-            if let Some(frame) = self.frames.last_mut() {
-                frame.position -= 1;
-            }
-            if !model.iter_has_child(&parent) {
-                self.frames.pop();
-            }
-            row = parent;
-        }
+/// Remove an empty folder, and those above it that are empty then.
+fn prune(folder: &TreeRow) {
+    let mut row = folder.clone();
+    while !row.has_children() {
+        // The root is always there.
+        let Some(parent) = row.parent() else {
+            row.append(&[empty_row(&row)]);
+            return;
+        };
+        row.remove();
+        row = parent;
     }
+}
+
+/// A row for an empty folder
+fn empty_row(folder: &TreeRow) -> TreeRow {
+    TreeRow::new(Pane::empty_row(folder.paths().len(), EMPTY))
 }
 
 const EMPTY: &str = "empty folder";
@@ -231,53 +210,45 @@ impl DirDiff {
     }
 
     /// Update a row at once.  Only for folders, as files may take long to compare.
-    pub(super) fn update_row_state(&self, row: &TreeIter) {
-        let model = self.model();
-        let items = items(model.value_paths(row));
+    pub(super) fn update_row_state(&self, row: &TreeRow) {
+        let items = items(row.paths());
         if let Some(info) = row_info(&items, &self.comparer(), &AtomicBool::new(false)) {
-            model.update(row, |panes| show(panes, &info));
+            row.update(|panes| show(panes, &info));
+            self.redraw_maps();
         }
     }
 
     /// Update rows after comparing their files again in another thread.
-    pub(super) async fn update_rows(this: &WeakRef<Self>, rows: Vec<TreeRowReference>) {
-        for reference in rows {
+    pub(super) async fn update_rows(this: &WeakRef<Self>, rows: Vec<TreeRow>) {
+        for row in rows.into_iter().filter(TreeRow::is_in_tree) {
             let Some(obj) = this.upgrade() else { return };
-            let path = |r: &TreeRowReference| r.path();
-            let model = obj.model();
-            let Some(row) = path(&reference).and_then(|p| model.iter(&p)) else { continue };
-            let (items, comparer) = (items(model.value_paths(&row)), obj.comparer());
-            drop((obj, model));
+            let (items, comparer) = (items(row.paths()), obj.comparer());
+            drop(obj);
             let cancelled = CancelOnDrop(Arc::default());
             let flag = cancelled.0.clone();
             let info = in_thread(move || row_info(&items, &comparer, &flag)).await.flatten();
-            // The tree can be another one now.
-            let Some(obj) = this.upgrade() else { return };
-            let model = obj.model();
-            let row = path(&reference).and_then(|p| model.iter(&p));
-            if let (Some(row), Some(info)) = (row, info) {
-                model.update(&row, |panes| show(panes, &info));
+            if let Some(info) = info {
+                row.update(|panes| show(panes, &info));
             }
         }
         if let Some(obj) = this.upgrade() {
+            obj.redraw_maps();
             // The original forgets both after copying and deleting, so that the next change to go
             // to can be a wrong row.
-            obj.imp().force_cursor_recalculate.set(true);
+            obj.recalculate_cursor();
             obj.update_action_sensitivity();
         }
     }
 
-    pub(super) fn update_rows_later(&self, rows: &[TreePath]) {
-        let model = self.model();
-        let rows = rows.iter().filter_map(|path| TreeRowReference::new(&model, path)).collect();
+    pub(super) fn update_rows_later(&self, rows: Vec<TreeRow>) {
         let this = self.downgrade();
         self.imp().base.scheduler.add_coroutine(async move {
             Self::update_rows(&this, rows).await;
         });
     }
 
-    fn mark_in_progress_row(&self, row: &TreeIter) {
-        self.model().update(row, |panes| {
+    fn mark_in_progress_row(&self, row: &TreeRow) {
+        row.update(|panes| {
             for pane in panes {
                 let name = pane.path.as_deref().map(basename).unwrap_or_default();
                 let name = markup_escape_text(&name.to_string_lossy());
@@ -289,21 +260,27 @@ impl DirDiff {
     }
 
     /// Whether the tree is changing, so that nothing should be copied or deleted.
-    pub(super) fn is_busy(&self) -> bool {
-        self.imp().scans.get() > 0 || self.is_copying()
+    #[doc(hidden)]
+    pub fn is_busy(&self) -> bool {
+        self.imp().scans.get() > 0 || self.is_copying() || self.imp().is_deleting.get()
     }
 
     /// Fill the tree from `row` on.
-    pub(super) fn recursively_update(&self, row: &TreeIter) {
-        let model = self.model();
-        while let Some(child) = model.iter_children(Some(row)) {
-            model.remove(&child);
+    pub(super) fn recursively_update(&self, row: &TreeRow) {
+        // The focus must not be on a row that is removed.
+        if let Some(tree) = self.focused_pane().map(|pane| &self.trees()[pane]) {
+            let cursor = tree.cursor();
+            let above = std::iter::successors(cursor.and_then(|c| c.parent()), TreeRow::parent);
+            if above.into_iter().any(|folder| folder == *row) {
+                tree.focus_on(row);
+            }
         }
+        self.store().collapse_all(row);
+        row.clear();
         let imp = self.imp();
         imp.scans.set(imp.scans.get() + 1);
         self.mark_in_progress_row(row);
-        let root = model.path(row).and_then(|path| TreeRowReference::new(&model, &path));
-        let scan = RunningScan { obj: self.downgrade(), root };
+        let scan = RunningScan { obj: self.downgrade(), root: row.clone() };
         imp.base.scheduler.add_coroutine(Self::fill_tree(scan));
     }
 
@@ -335,25 +312,20 @@ impl DirDiff {
         while this.upgrade().is_some_and(|obj| obj.is_copying()) {
             pause(Step::More).await;
         }
-        let (label, scan, mut progress) = {
+        let root = running.root.clone();
+        let (label, scan) = {
             let Some(obj) = this.upgrade() else { return };
-            for view in obj.views() {
-                view.selection().unselect_all();
+            if !root.is_in_tree() {
+                return;
             }
-            let model = obj.model();
-            let path = running.root.as_ref().and_then(|r| r.path());
-            let Some(path) = path else { return };
-            let Some(root) = model.iter(&path) else { return };
-            let roots = model.value_paths(&root).into_iter().map(Option::unwrap_or_default);
-            let progress = Progress {
-                root: Some(root),
-                root_path: path.indices(),
-                frames: Vec::new(),
-                expanded: BTreeSet::new(),
-            };
+            obj.trees().iter().for_each(|tree| tree.unselect_all());
+            let roots = root.paths().into_iter().map(Option::unwrap_or_default);
             let label = obj.imp().label_text.borrow().clone();
-            (label, obj.new_scan(roots.collect()), progress)
+            (label, obj.new_scan(roots.collect()))
         };
+        let place = root.place();
+        let mut progress =
+            Progress { folders: vec![vec![root.clone()].into_iter()], expanded: Vec::new() };
         let scanning = tr("[{label}] Scanning {folder}");
         let status = |folder: &str| fill(&scanning, &[("label", &label), ("folder", folder)]);
         pause(Step::Status(status(""))).await;
@@ -380,11 +352,11 @@ impl DirDiff {
                     progress.next();
                 }
                 Message::Listing(listing) => {
-                    let Some((folder, path)) = progress.next() else { return };
+                    let Some(folder) = progress.next() else { return };
                     let rows = Self::insert_rows(&this, &folder, &listing, &mut started).await;
                     let Some(rows) = rows else { return };
                     let Some(obj) = this.upgrade() else { return };
-                    obj.folder_filled(&mut progress, folder, path, &listing, rows);
+                    obj.folder_filled(&mut progress, &root, folder, &listing, rows);
                 }
                 Message::Done(problems) => break problems,
             }
@@ -396,13 +368,14 @@ impl DirDiff {
 
         {
             let Some(obj) = this.upgrade() else { return };
-            let is_everything = progress.root_path == [0];
-            obj.show_result(problems, is_everything && progress.expanded.is_empty());
-            obj.views()[0].expand_to_path(&TreePath::new_first());
+            obj.show_result(problems, root.is_root() && progress.expanded.is_empty());
+            if let Some(root) = obj.store().root() {
+                obj.store().expand(&root);
+            }
         }
-        for path in &progress.expanded {
+        for row in &progress.expanded {
             let Some(obj) = this.upgrade() else { return };
-            obj.views()[0].expand_to_path(&TreePath::from_indicesv(path));
+            obj.store().expand(row);
             drop(obj);
             if started.elapsed() > SLICE {
                 pause(Step::More).await;
@@ -414,71 +387,72 @@ impl DirDiff {
         // Updates the state of the row.
         drop(running);
         let Some(obj) = this.upgrade() else { return };
-        obj.imp().force_cursor_recalculate.set(true);
-        let root = TreePath::from_indicesv(&progress.root_path);
-        let model = obj.model();
         // It is another row if the folder has been removed because there is nothing to show.
-        if model.iter(&root).is_some_and(|row| model.value_path(&row, 0).is_some()) {
-            set_cursor(&obj.views()[0], &root);
+        let row = obj.store().nearest(&place).filter(|row| row.path(0).is_some());
+        if let Some(row) = row {
+            // As in the original, nothing is selected in another pane with the focus.
+            obj.trees()[0].set_cursor(&row);
+            match obj.focused_pane().or(obj.imp().focus_pane.get()).unwrap_or(0) {
+                0 => obj.trees()[0].take_focus(),
+                pane => {
+                    obj.trees()[pane].move_focus(&row);
+                    obj.trees()[pane].take_focus();
+                }
+            }
         }
+        obj.recalculate_cursor();
+        obj.update_action_sensitivity();
     }
 
     /// Show the contents of a folder.  Returns the rows of the folders in it.
-    ///
-    /// The rows are inserted from the last to the first one, always at the start of the folder:
-    /// the time that GTK needs to insert a row depends on its position.
     async fn insert_rows(
         this: &WeakRef<Self>,
-        folder: &TreeIter,
+        folder: &TreeRow,
         listing: &Listing,
         started: &mut Instant,
-    ) -> Option<Vec<TreeIter>> {
-        let mut folders = Vec::with_capacity(listing.folders);
-        for (i, row) in listing.rows.iter().enumerate().rev() {
+    ) -> Option<Vec<TreeRow>> {
+        let error = |(pane, message): &(usize, String)| {
+            TreeRow::new(Pane::error_row(folder.paths().len(), message, *pane))
+        };
+        let mut rows: Vec<_> = listing.errors.iter().map(error).collect();
+        for row in &listing.rows {
             let mut panes: Vec<Pane> = row.paths.iter().map(|p| Pane::for_path(p)).collect();
             show(&mut panes, &row.info);
-            let iter = this.upgrade()?.model().insert_row(Some(folder), Some(0), panes);
-            if i < listing.folders {
-                folders.push(iter);
-            }
+            rows.push(TreeRow::new(panes));
             if started.elapsed() > SLICE {
                 pause(Step::More).await;
                 *started = Instant::now();
             }
         }
-        let model = this.upgrade()?.model();
-        for (pane, message) in listing.errors.iter().rev() {
-            model.insert_row(Some(folder), Some(0), model.error_row(message, *pane));
-        }
-        folders.reverse();
-        Some(folders)
+        this.upgrade()?;
+        folder.append(&rows);
+        let first = listing.errors.len();
+        Some(rows[first..first + listing.folders].to_vec())
     }
 
     /// Decide what to do with a folder after its rows have been inserted.
     fn folder_filled(
         &self,
         progress: &mut Progress,
-        folder: TreeIter,
-        path: Vec<i32>,
+        root: &TreeRow,
+        folder: TreeRow,
         listing: &Listing,
-        folders: Vec<TreeIter>,
+        folders: Vec<TreeRow>,
     ) {
-        let model = self.model();
         if listing.is_different {
-            progress.expanded.insert(path.clone());
+            progress.expanded.push(folder.clone());
         }
         if !listing.rows.is_empty() {
-            let position = listing.errors.len() as i32;
-            progress.frames.push(Frame { path, position, folders: folders.into_iter() });
+            progress.folders.push(folders.into_iter());
         } else if self.imp().state_filters.borrow().contains(&State::Normal) || !listing.is_complete
         {
             // The folder is empty, or nothing in it is to be shown.
-            model.add_empty(Some(&folder), EMPTY);
-            if model.iter_parent(&folder).is_none() {
-                progress.expanded.insert(progress.root_path.clone());
+            folder.append(&[empty_row(&folder)]);
+            if folder.is_root() {
+                progress.expanded.push(root.clone());
             }
         } else {
-            progress.prune(&model, folder);
+            prune(&folder);
         }
     }
 
@@ -522,14 +496,12 @@ impl DirDiff {
             let message = area.new_from_text_and_icon(&primary, Some(&secondary), None);
             // Only one of the buttons can have the mnemonic.
             let label = if pane == 0 { tr("Hi_de") } else { tr("Hide") };
-            message.add_button(&label, gtk::ResponseType::Close);
             let weak = self.downgrade();
-            message.connect_response(move |_, _| {
+            message.add_button(&label, move || {
                 if let Some(obj) = weak.upgrade() {
                     obj.widgets().msgarea_mgr.iter().for_each(|area| area.clear());
                 }
             });
-            message.show_all();
         }
     }
 
