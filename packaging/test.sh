@@ -128,7 +128,7 @@ IN
 jobs=() status=0
 for kind in "$@"; do
     case $kind in
-        deb) for release in ${UBUNTU:-22.04 24.04 26.04}; do test_deb "$release" & jobs+=($!); done ;;
+        deb) for release in ${UBUNTU:-24.04 26.04}; do test_deb "$release" & jobs+=($!); done ;;
         rpm) for release in ${FEDORA:-44 45}; do test_rpm "$release" & jobs+=($!); done ;;
         flatpak) test_flatpak & jobs+=($!) ;;
         *) echo "usage: $0 [deb|rpm|flatpak]..." >&2; exit 2 ;;

@@ -13,13 +13,15 @@ Source0:        %{name}-%{version}.tar.xz
 # The libraries: "cargo vendor"
 Source1:        %{name}-%{version}-vendor.tar.xz
 
-BuildRequires:  cargo >= 1.91
-BuildRequires:  rust >= 1.91
+BuildRequires:  cargo >= 1.92
+BuildRequires:  rust >= 1.92
 BuildRequires:  gcc
 BuildRequires:  gettext
 BuildRequires:  itstool
 BuildRequires:  glib2-devel
-BuildRequires:  gtksourceview4-devel
+BuildRequires:  gtk4-devel >= 4.14
+BuildRequires:  gtksourceview5-devel >= 5.12
+BuildRequires:  libadwaita-devel >= 1.5
 BuildRequires:  desktop-file-utils
 BuildRequires:  appstream
 Requires:       hicolor-icon-theme

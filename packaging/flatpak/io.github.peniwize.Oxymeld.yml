@@ -21,14 +21,6 @@ cleanup:
   - /share/help
   - /share/man
 modules:
-  - name: gtksourceview
-    buildsystem: meson
-    config-opts:
-      - -Dvapi=false
-    sources:
-      - type: archive
-        url: https://download.gnome.org/sources/gtksourceview/4.8/gtksourceview-4.8.4.tar.xz
-        sha256: 7ec9d18fb283d1f84a3a3eff3b7a72b09a10c9c006597b3fbabbb5958420a87d
   # For the comparison of working copies; it is not in the runtime.
   - name: git
     buildsystem: simple

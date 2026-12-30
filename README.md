@@ -5,7 +5,7 @@ changes between them, and shows the changes in working copies of Git, Mercurial,
 
 ![Two versions of a file, side by side](docs/screenshot.png)
 
-It is inspired by [Meld](https://meld.app/) 3.24.1 and works like it: the same windows, keys, settings and command
+It is inspired by [Meld](https://meld.app/) 3.24.1 and works like it: the same editors, keys, settings and command
 line, also for `git difftool` and `git mergetool`.  It is rewritten in Rust, to be faster and to handle very large files:
 
 | Comparing two files | Meld 3.24.1 | Oxymeld |
@@ -25,7 +25,7 @@ are corrected, and other differences, are listed in [docs/DIFFERENCES.md](docs/D
 Oxymeld and Meld can be installed at the same time.  At its first start, Oxymeld takes over the settings of Meld; after
 that, both have their own.
 
-* **Ubuntu** 22.04 or later: `sudo apt install ./oxymeld_1.0.0-1_amd64.deb`
+* **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.0.0-1_amd64.deb`
 * **Fedora**: `sudo dnf install ./oxymeld-1.0.0-1.fc45.x86_64.rpm`
 * **Flatpak**: `flatpak install --user oxymeld-1.0.0.flatpak`
 * **From source**: see below
@@ -51,11 +51,12 @@ The Flatpak version contains Git, but no other version control system, and it do
 
 ## Build from source
 
-Needed: Rust 1.91 or later, a C compiler, the development files of GTK 3 and GtkSourceView 4, `gettext` and `itstool`.  The
-linker `mold` is used on x86-64; without it, set `RUSTFLAGS=-Cdebuginfo=0`, which replaces the options in `.cargo/config.toml`.
+Needed: Rust 1.92 or later, a C compiler, the development files of GTK 4.14, libadwaita 1.5 and GtkSourceView 5.12 (or
+later), `gettext` and `itstool`.  The linker `mold` is used on x86-64; without it, set `RUSTFLAGS=-Cdebuginfo=0`, which
+replaces the options in `.cargo/config.toml`.
 
-    sudo dnf install cargo mold gtksourceview4-devel gettext itstool                         # Fedora
-    sudo apt install cargo-1.91 mold libgtksourceview-4-dev libglib2.0-dev-bin gettext itstool    # Ubuntu
+    sudo dnf install cargo mold gtksourceview5-devel libadwaita-devel gettext itstool        # Fedora
+    sudo apt install cargo-1.97 mold libgtksourceview-5-dev libadwaita-1-dev libglib2.0-dev-bin gettext itstool   # Ubuntu
 
     cargo run --release -p oxymeld -- FILE1 FILE2      # try it without installing
 

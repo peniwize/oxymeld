@@ -18,7 +18,7 @@
 # Make packages of the committed state, in the folder dist: packaging/build.sh [source|deb|rpm|flatpak]...
 #
 # source    the source code, and that of the libraries (which have to be published together with the packages)
-# deb       for Ubuntu 22.04 and later; built in a container with Ubuntu 22.04
+# deb       for Ubuntu 24.04 and later; built in a container with Ubuntu 24.04
 # rpm       for Fedora; built in a container for each of $FEDORA (default: "44 45")
 # flatpak   a file that can be installed anywhere with Flatpak; needs org.flatpak.Builder from Flathub
 # Without arguments, all are made side by side.  Containers are run by podman.
@@ -47,7 +47,7 @@ make_source() {
 }
 
 make_deb() {
-    $container -i docker.io/library/ubuntu:22.04 bash -euo pipefail -s "$name" <<'IN'
+    $container -i docker.io/library/ubuntu:24.04 bash -euo pipefail -s "$name" <<'IN'
 export DEBIAN_FRONTEND=noninteractive
 apt-get -qq update
 apt-get -qq install -y --no-install-recommends devscripts equivs xz-utils >/dev/null
