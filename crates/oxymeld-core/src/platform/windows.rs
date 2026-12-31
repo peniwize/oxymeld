@@ -28,6 +28,7 @@ use std::process::{Child, Command, ExitStatus};
 use windows_sys::Win32::Foundation as foundation;
 use windows_sys::Win32::Storage::FileSystem as fsys;
 use windows_sys::Win32::System::Console as console;
+use windows_sys::Win32::System::StationsAndDesktops as stations;
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 /// Whether names of files follow the rules of Windows, with drives and `\`.
@@ -212,6 +213,25 @@ pub fn exit_number(status: ExitStatus) -> i32 {
 /// Without this, a window opens for each command.
 pub fn hide_console(command: &mut Command) -> &mut Command {
     command.creation_flags(CREATE_NO_WINDOW)
+}
+
+/// Whether windows can be shown: not in a service, such as a session of SSH.
+///
+/// GTK crashes there, instead of reporting an error.
+pub fn has_display() -> bool {
+    const VISIBLE: u32 = 1;
+    // SAFETY: a structure of numbers, and its size
+    unsafe {
+        let mut flags: stations::USEROBJECTFLAGS = std::mem::zeroed();
+        let found = stations::GetUserObjectInformationW(
+            stations::GetProcessWindowStation(),
+            stations::UOI_FLAGS,
+            (&raw mut flags).cast(),
+            size_of::<stations::USEROBJECTFLAGS>() as u32,
+            std::ptr::null_mut(),
+        );
+        found == 0 || flags.dwFlags & VISIBLE != 0
+    }
 }
 
 /// Show what the program prints in the console that it was started from, if any.

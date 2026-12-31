@@ -35,7 +35,7 @@ fn main() -> ExitCode {
     std::env::remove_var("GIT_WORK_TREE");
     oxymeld_core::i18n::init(conf::locale_dir());
     set_up_logging();
-    if adw::init().is_err() {
+    if !oxymeld_core::platform::has_display() || adw::init().is_err() {
         eprintln!("Oxymeld requires a display");
         return ExitCode::FAILURE;
     }

@@ -31,8 +31,8 @@ copy() {
 }
 # For D-Bus, which gives the files to a program that already runs, and for starting other programs
 copy bin/{gdbus,gspawn-win64-helper,gspawn-win64-helper-console}.exe
-loaders=$(cd "$root" && echo lib/gdk-pixbuf-2.0/*/loaders/*svg*.dll)
-[ ! -e "$root/${loaders%% *}" ] || copy $loaders lib/gdk-pixbuf-2.0/*/loaders.cache
+# For the formats of pictures
+copy $(cd "$root" && ls lib/gdk-pixbuf-2.0/*/loaders.cache lib/gdk-pixbuf-2.0/*/loaders/*.dll)
 # All libraries that these need, except for those of Windows
 find "$stage" -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file"; done |
     sed -n "s,.* => \($root/bin/.*\.dll\) .*,\1,p" | sort -u >"$work/libraries"

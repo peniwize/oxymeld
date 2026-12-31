@@ -317,5 +317,10 @@ pub fn hide_console(command: &mut Command) -> &mut Command {
     command
 }
 
+/// Whether windows can be shown: GTK finds out itself.
+pub fn has_display() -> bool {
+    true
+}
+
 /// Show what the program prints; there is nothing to do here.
 pub fn attach_console() {}
