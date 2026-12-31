@@ -48,8 +48,8 @@ for language in $(cat crates/oxymeld/data/po/LINGUAS); do
     done
 done
 
-# Licences, and where to get the source code
-packages=$(cd "$stage" && find . -type f | sed "s,^\.,$root," | while read -r file; do
+# Licences, and where to get the source code; the two files are generated and not from a package
+packages=$(cd "$stage" && find . -type f ! -name loaders.cache ! -name gschemas.compiled | sed "s,^\.,$root," | while read -r file; do
     [ ! -e "$file" ] || echo "$file"
 done | xargs pacman -Qqo | sort -u)
 {
