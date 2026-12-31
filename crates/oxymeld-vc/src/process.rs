@@ -173,7 +173,9 @@ mod tests {
         // The trap shows that the signal can be handled, as git does to remove its lock file.
         let dir = std::env::temp_dir().join(format!("oxymeld-vc-limit-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let script = "trap 'echo x > stopped; exit' TERM; while :; do sleep 0.05; done";
+        // It starts no programs: on Windows, one that is just being started when the script is ended
+        // can stay, and keeps the folder in use.
+        let script = "trap 'echo x > stopped; exit' TERM; while :; do :; done";
         let args = argv!["bash", "-c", script];
         run_with_limit(&args, dir.as_os_str(), Duration::from_millis(500)).unwrap();
         assert!(start.elapsed() < Duration::from_secs(4));
