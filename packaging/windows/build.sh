@@ -17,9 +17,9 @@ work=$PWD/target/pkg/windows stage=$PWD/target/pkg/windows/files
 rm -rf "$stage"
 mkdir -p "$stage" dist
 tools/install.sh --no-build --prefix / --destdir "$stage"
-install -Dm755 target/release/oxymeld.exe "$stage/bin/oxymeld.exe"
-# The help is read on the web, and the rest is for desktops of Linux.
+# The help is read on the web, and the rest is for desktops of Linux.  (To MSYS2, `oxymeld` is also `oxymeld.exe`.)
 rm -rf "$stage/bin/oxymeld" "$stage"/share/{applications,help,man,metainfo,mime}
+install -Dm755 target/release/oxymeld.exe "$stage/bin/oxymeld.exe"
 
 # Copy files and folders of MSYS2, given relative to its root
 copy() {
@@ -37,6 +37,7 @@ copy $(cd "$root" && ls lib/gdk-pixbuf-2.0/*/loaders.cache lib/gdk-pixbuf-2.0/*/
 find "$stage" -name '*.exe' -o -name '*.dll' | while read -r file; do ldd "$file"; done |
     sed -n "s,.* => \($root/bin/.*\.dll\) .*,\1,p" | sort -u >"$work/libraries"
 cp $(cat "$work/libraries") "$stage/bin/"
+ls "$stage"/bin/{oxymeld.exe,libgtk-4-1.dll,libadwaita-1-0.dll,libgtksourceview-5-0.dll}
 
 copy share/glib-2.0/schemas/org.gtk.gtk4.Settings.{ColorChooser,Debug,EmojiChooser,FileChooser}.gschema.xml
 glib-compile-schemas --strict "$stage/share/glib-2.0/schemas"
