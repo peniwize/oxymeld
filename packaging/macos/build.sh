@@ -23,7 +23,8 @@
 # If the Command Line Tools are older than the system, add use_xcode=yes to use the compiler of Xcode.
 #
 # The application contains GTK and everything else that is needed.  The file PACKAGES.txt in it tells which versions
-# these are, and where their source code is.
+# these are, and where their source code is; the licences are beside it.  They come from the source code, which is
+# downloaded once to target/pkg/sources.
 # It runs on the processor and the version of macOS that it was made on, or a later version.
 # Set IDENTITY to the name of a certificate to sign it; without one macOS warns when it is opened for the first time.
 set -euo pipefail
@@ -124,19 +125,44 @@ for language in $(cat crates/oxymeld/data/po/LINGUAS); do
     done
 done
 
+# The texts of the licences of a package of MacPorts, which it does not install
+licences() {
+    local package=$1 file hash folder found=
+    while read -r file hash; do
+        # Only the changes by MacPorts have no licence of their own.
+        case $file in *.diff | *.patch | *.diff.* | *.patch.*) continue ;; esac
+        if ! echo "$hash  $sources/$file" | shasum -a 256 -c --status 2>/dev/null; then
+            mkdir -p "$sources/$(dirname "$file")"
+            curl -fsSL --retry 3 -o "$sources/$file" "https://distfiles.macports.org/$file"
+            echo "$hash  $sources/$file" | shasum -a 256 -c --status || { echo "$0: $file is damaged" >&2; return 1; }
+        fi
+        folder=$resources/share/licenses/$package
+        while read -r text; do
+            mkdir -p "$folder"
+            tar -xOf "$sources/$file" "$text" >"$folder/$(echo "$text" | cut -d/ -f2- | tr / -)"
+            found=1
+        done < <(tar -tf "$sources/$file" | grep -iE '^[^/]+/([^/]+/)?(LICEN[CS]ES?/[^/]+|(LICEN[CS]E|COPYING|COPYRIGHT|NOTICE|UNLICENSE)[^/]*)$' |
+            grep -vE '\.(c|h|py|rs|in|am|m4|html|xml|cmake|sh)$')
+    done < <(port -q distfiles "$package" | sed -n 's,^\[.*\] .*/distfiles/,,p; s/^ sha256: /sha256 /p' | paste -s -d ' \n' - | sed 's/ sha256 / /')
+    [ -n "$found" ] || { echo "$0: no licence found for $package" >&2; return 1; }
+}
+sources=$PWD/target/pkg/sources
+
 if command -v port >/dev/null; then
+    packages=$(port -q provides $(sort -u "$work/sources") | sed 's/.* is provided by: //' | sort -u)
     {
         echo "Oxymeld $version for macOS contains files of these packages of MacPorts."
-        echo "Their source code is at the given places, together with changes by MacPorts:"
+        echo "The licences are in the folder share/licenses.  The source code is at the given places, and changes by MacPorts at"
         echo "https://github.com/macports/macports-ports"
         echo
-        port -q provides $(sort -u "$work/sources") | sed 's/.* is provided by: //' | sort -u | while read -r package; do
+        for package in $packages; do
             port -q installed "$package" | sed -n 's/^ *\([^ ]*\) @\([^ ]*\) (active).*/\1 \2/p'
             echo "    License: $(port -q info --line --license "$package")"
             echo "    https://distfiles.macports.org/$(port -q info --line --name "$package")/"
             echo "    $(port -q info --line --homepage "$package")"
         done
     } >"$resources/share/doc/oxymeld/PACKAGES.txt"
+    for package in $packages; do licences "$package"; done
 fi
 
 # On computers with a processor of Apple, programs without any signature do not start.
