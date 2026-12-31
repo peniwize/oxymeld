@@ -84,6 +84,27 @@ pub fn set_up_libraries() {
     }
 }
 
+/// Whether a file with this content type is a text.
+pub fn is_text(file: &gio::File, content_type: &str) -> bool {
+    if gio::content_type_is_mime_type(content_type, "text/plain") {
+        return true;
+    }
+    // Windows and macOS do not know the types of many texts, such as source code.
+    cfg!(any(windows, target_os = "macos")) && file.path().is_some_and(|p| starts_with_text(&p))
+}
+
+fn starts_with_text(path: &std::path::Path) -> bool {
+    use std::io::Read;
+    let mut start = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(4096).read_to_end(&mut start));
+    let is_utf8 = match std::str::from_utf8(&start) {
+        Ok(_) => true,
+        // The last character may be cut.
+        Err(error) => error.error_len().is_none(),
+    };
+    read.is_ok() && is_utf8 && !start.contains(&0)
+}
+
 /// Whether the desktop has a program that shows installed help.
 pub const HAS_HELP: bool = cfg!(not(any(windows, target_os = "macos")));
 
@@ -141,4 +162,37 @@ pub fn run_application(app: &impl IsA<gio::Application>) -> i32 {
     let app: &gio::Application = app.upcast_ref();
     // SAFETY: GLib copies the list and does not change the texts.
     unsafe { gio::ffi::g_application_run(app.to_glib_none().0, count, pointers.as_mut_ptr()) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_of_files() {
+        let folder = std::env::temp_dir().join(format!("oxymeld types {}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture =
+            gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 2, 2);
+        let picture = picture.unwrap().save_to_bufferv("png", &[]).unwrap();
+        let cases: [(&str, &[u8], bool, bool); 6] = [
+            ("a.txt", "é\n".as_bytes(), true, false),
+            ("a.py", b"import os\n", true, false),
+            ("a.rs", b"fn main() {}\n", true, false),
+            ("a.json", b"{}\n", true, false),
+            ("a.png", &picture, false, true),
+            ("a.pdf", b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n", false, false),
+        ];
+        for (name, content, text, image) in cases {
+            let path = folder.join(name);
+            std::fs::write(&path, content).unwrap();
+            let file = gio::File::for_path(&path);
+            let flags = gio::FileQueryInfoFlags::NONE;
+            let info = file.query_info("standard::content-type", flags, gio::Cancellable::NONE);
+            let content_type = info.unwrap().content_type().unwrap();
+            assert_eq!(is_text(&file, &content_type), text, "{name}: {content_type}");
+            assert_eq!(crate::imagediff::files_are_images(&[Some(file)]), image, "{name}");
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

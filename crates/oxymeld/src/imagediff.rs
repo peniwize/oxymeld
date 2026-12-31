@@ -267,8 +267,14 @@ fn is_image(file: &gio::File) -> bool {
         .ok()
         .and_then(|info| info.content_type());
     let Some(content_type) = content_type else { return false };
-    let formats = gdk_pixbuf::Pixbuf::formats();
-    formats.iter().any(|f| f.mime_types().contains(&content_type))
+    // Windows and macOS have other names for types.  That of Windows is the extension of the file,
+    // and it does not know the MIME types of all.
+    let mime_type = gio::content_type_get_mime_type(&content_type);
+    let extension = content_type.strip_prefix('.').map(str::to_lowercase);
+    gdk_pixbuf::Pixbuf::formats().iter().any(|format| {
+        mime_type.as_ref().is_some_and(|t| format.mime_types().contains(t))
+            || extension.as_ref().is_some_and(|e| format.extensions().iter().any(|f| f == e))
+    })
 }
 
 /// Whether all files are images that can be shown.  If there are none, compare texts.

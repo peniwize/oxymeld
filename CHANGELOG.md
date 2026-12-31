@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+* Oxymeld runs on Windows 11, with an installer that contains everything it needs.
+* Oxymeld runs on macOS, as an application that contains everything it needs.
+
 ## 1.1.0 (2026-12-30)
 
 Settings, the command line and stored comparisons are the same as in 1.0.0.

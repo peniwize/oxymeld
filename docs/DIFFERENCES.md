@@ -98,6 +98,16 @@ Application
   original stores the first choice instead.
 * Of animated images only the first picture is shown.
 
+## Windows and macOS
+
+* Settings are in the registry of Windows (`HKEY_CURRENT_USER\Software\GSettings`) and in the preferences of macOS.
+* The help is read on the web.
+* On Windows, `\` in the command for the external editor is a separator in paths, not an escape character, and scripts such
+  as `code.cmd` are found.
+* On Windows, a window does not open larger than the screen, and commands of version control cannot be asked to stop, only
+  ended.
+* On macOS, the keyboard shortcuts use the Command key instead of Ctrl.
+
 ## Kept from the original
 
 These look like mistakes, but are part of its behaviour:

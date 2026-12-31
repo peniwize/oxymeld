@@ -21,7 +21,7 @@
 
 use crate::app::{from_text, to_text};
 use crate::misc::{error_dialog, guard};
-use crate::platform::{find_program, is_console_script};
+use crate::platform::{find_program, is_console_script, is_text};
 use crate::settings::settings;
 use crate::ui::gtkutil::show_uri;
 use gtk::gio::prelude::*;
@@ -299,7 +299,7 @@ fn open(file: &gio::File, info: &gio::FileInfo, line: i32) -> Result<(), glib::E
         gio::FileType::Regular => {
             // Without a content type assume that it is text.
             let content_type = info.content_type().filter(|t| !t.is_empty());
-            let is_text = content_type.is_none_or(|t| gio::content_type_is_a(&t, "text/plain"));
+            let is_text = content_type.is_none_or(|t| is_text(file, &t));
             if !is_text {
                 launch_with_default_handler(file)
             } else if settings().boolean("use-system-editor") {
