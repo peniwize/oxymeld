@@ -98,10 +98,10 @@ test_arch() {
     $container docker.io/library/archlinux:latest bash -s <<IN
 # Containers leave out translations and documentation.
 sed -i /^NoExtract/d /etc/pacman.conf
-pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth dbus git >/dev/null 2>&1
-pacman -U --noconfirm /dist/oxymeld-${version}-1-x86_64.pkg.tar.zst >/tmp/install 2>&1 || { cat /tmp/install; exit 1; }
+pacman -Syu --disable-download-timeout --noconfirm --needed xorg-server-xvfb xorg-xauth dbus git >/dev/null 2>&1
+pacman -U --disable-download-timeout --noconfirm /dist/oxymeld-${version}-1-x86_64.pkg.tar.zst >/tmp/install 2>&1 || { cat /tmp/install; exit 1; }
 $checks
-pacman -S --noconfirm meld >/dev/null 2>&1 && [ -e /usr/bin/oxymeld ] || fail "beside Meld"
+pacman -S --disable-download-timeout --noconfirm meld >/dev/null 2>&1 && [ -e /usr/bin/oxymeld ] || fail "beside Meld"
 yes | pacman -U /dist/oxymeld-meld-link-${version}-1-any.pkg.tar.zst >/dev/null 2>&1 || fail "link"
 [ "\$(xvfb-run -a meld --version 2>/dev/null | tail -n 1)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
 [ -e /usr/share/man/man1/meld.1.gz ] || fail "manual"

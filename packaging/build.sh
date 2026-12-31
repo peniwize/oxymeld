@@ -75,7 +75,7 @@ IN
 
 make_arch() {
     $container -i docker.io/library/archlinux:latest bash -euo pipefail -s "$name" <<'IN'
-pacman -Syu --noconfirm --needed base-devel pacman-contrib >/dev/null
+pacman -Syu --disable-download-timeout --noconfirm --needed base-devel pacman-contrib >/dev/null
 useradd -m build
 mkdir /build
 tar -xOf "/dist/$1.tar.xz" "$1/packaging/arch/PKGBUILD" >/build/PKGBUILD
@@ -84,7 +84,7 @@ cp "/dist/$1.tar.xz" "/dist/$1-vendor.tar.xz" /build/
 chown -R build /build
 cd /build
 export HOME=/home/build
-(source ./PKGBUILD && pacman -S --noconfirm --needed --asdeps "${makedepends[@]%%[<>=]*}" "${checkdepends[@]}") >/dev/null
+(source ./PKGBUILD && pacman -S --disable-download-timeout --noconfirm --needed --asdeps "${makedepends[@]%%[<>=]*}" "${checkdepends[@]}") >/dev/null
 # makepkg refuses to run as root.
 runuser -u build -- updpkgsums
 runuser -u build -- makepkg
