@@ -21,7 +21,7 @@
 
 use crate::filediff::FileDiff;
 use crate::melddoc::{MeldDoc, MeldDocExt};
-use crate::misc::{guard, spawn};
+use crate::misc::{error_dialog, guard, spawn};
 use crate::platform;
 use crate::preferences;
 use crate::ui::gtkutil::show_uri;
@@ -90,6 +90,10 @@ mod imp {
             }
         }
 
+        fn open(&self, files: &[gio::File], _hint: &str) {
+            guard(|| self.obj().open_files(files));
+        }
+
         fn command_line(&self, command_line: &gio::ApplicationCommandLine) -> glib::ExitCode {
             let outcome = guard(|| self.obj().handle_command_line(command_line));
             match outcome.unwrap_or(Outcome::Exit(1)) {
@@ -141,7 +145,7 @@ impl Default for MeldApp {
     fn default() -> Self {
         let app: Self = glib::Object::builder()
             .property("application-id", conf::APPLICATION_ID)
-            .property("flags", gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+            .property("flags", gio::ApplicationFlags::HANDLES_COMMAND_LINE | platform::OPEN_FILES)
             .build();
         glib::set_application_name(conf::APPLICATION_NAME);
         glib::set_prgname(Some(conf::APPLICATION_ID));
@@ -295,6 +299,14 @@ impl MeldApp {
             }
             app.quit();
         });
+    }
+
+    fn open_files(&self, files: &[gio::File]) {
+        let window = self.active_meld_window().unwrap_or_else(|| self.new_window());
+        if let Err(message) = window.open_files(files) {
+            error_dialog(&message, "");
+        }
+        window.present();
     }
 
     fn handle_command_line(&self, command_line: &gio::ApplicationCommandLine) -> Outcome {

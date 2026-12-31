@@ -178,6 +178,29 @@ fn focus(window: &MeldWindow, dir: &Path) {
     }
 }
 
+/// Files that the desktop opens replace the page to choose files, if there is nothing else.
+fn opening(dir: &Path) {
+    let file = |name: &str| gio::File::for_path(dir.join(name));
+    let names = |window: &MeldWindow| -> Vec<&str> {
+        window.pages().iter().map(|page| page.type_().name()).collect()
+    };
+    let saved =
+        format!("[Comparison]\ntype=Folder\nuris={};{}\n", file("one").uri(), file("two").uri());
+    std::fs::write(dir.join("folders.meldcmp"), saved).unwrap();
+    std::fs::write(dir.join("wrong.meldcmp"), "nothing").unwrap();
+    let window = MeldWindow::default();
+    window.present();
+    window.append_new_comparison();
+    assert!(window.open_files(&[file("wrong.meldcmp")]).is_err());
+    assert_eq!(names(&window), ["NewDiffTab"]);
+    window.open_files(&[file("folders.meldcmp")]).unwrap();
+    wait_until(|| names(&window) == ["DirDiff"] && !is_busy(&window));
+    window.open_files(&[file("one/a"), file("two/a")]).unwrap();
+    wait_until(|| names(&window) == ["DirDiff", "FileDiff"] && !is_busy(&window));
+    assert_eq!(window.title().unwrap(), "[one] a — [two] a");
+    assert!(glib::MainContext::default().block_on(window.close_all()));
+}
+
 fn main() {
     common::init();
     oxymeld::register_resources().unwrap();
@@ -195,6 +218,7 @@ fn main() {
     tabs(&window, &dir);
     saving(&window, &dir);
     focus(&window, &dir);
+    opening(&dir);
 
     // The next window has the size of this one.
     window.set_default_size(731, 587);

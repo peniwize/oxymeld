@@ -887,6 +887,32 @@ impl MeldWindow {
         }
         Ok(Some(tab))
     }
+
+    /// Open what the desktop asks for: saved comparisons, or files or folders to compare.
+    pub fn open_files(&self, files: &[gio::File]) -> Result<(), String> {
+        let is_saved = |f: &&gio::File| {
+            f.basename().is_some_and(|n| n.extension() == Some("meldcmp".as_ref()))
+        };
+        let (saved, others): (Vec<_>, Vec<_>) = files.iter().partition(is_saved);
+        let pages = self.pages();
+        let mut result = Ok(());
+        for file in saved {
+            if self.append_recent(&file.uri()).is_err() {
+                result = Err(tr("Error reading saved comparison file"));
+            }
+        }
+        if !others.is_empty() {
+            let others: Vec<_> = others.into_iter().cloned().map(Some).collect();
+            result = result.and(self.open_paths(&others, false, false, true).map(|_| ()));
+        }
+        // The page to choose files, with which the program starts, is not needed then.
+        if let ([page], true) = (&pages[..], self.pages().len() > 1) {
+            if page.is::<NewDiffTab>() {
+                close_doc(page);
+            }
+        }
+        result
+    }
 }
 
 pub fn is_directory(file: &gio::File) -> bool {

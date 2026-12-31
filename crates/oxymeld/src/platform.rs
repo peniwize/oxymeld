@@ -150,6 +150,13 @@ fn starts_with_text(path: &std::path::Path) -> bool {
     read.is_ok() && is_utf8 && !start.contains(&0)
 }
 
+/// Whether the desktop opens files with a message to the program, and not with its arguments
+pub const OPEN_FILES: gio::ApplicationFlags = if cfg!(target_os = "macos") {
+    gio::ApplicationFlags::HANDLES_OPEN
+} else {
+    gio::ApplicationFlags::empty()
+};
+
 /// Whether the desktop has a program that shows installed help.
 pub const HAS_HELP: bool = cfg!(not(any(windows, target_os = "macos")));
 
