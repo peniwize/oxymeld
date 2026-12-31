@@ -18,7 +18,8 @@
 # Build and run the tests that work on Windows (in the UCRT64 environment of MSYS2) and macOS.
 #
 # The others compare with Meld: run them on Linux with tools/test.sh.  Some tests open windows, so this needs a
-# desktop: an SSH session on Windows does not have one.
+# desktop: an SSH session on Windows does not have one.  Do not use other windows meanwhile: the tests need the
+# keyboard focus.
 cd "$(dirname "$0")/.." || exit 1
 data=$(mktemp -d) || exit 1
 trap 'rm -rf "$data"' EXIT
