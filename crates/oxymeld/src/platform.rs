@@ -52,6 +52,38 @@ pub fn largest_window(window: &gtk::Window) -> Option<(i32, i32)> {
     sizes.max_by_key(|(width, height)| width * height)
 }
 
+/// The folder with data, relative to the one above that of the program
+pub const SHARE: &str = if cfg!(target_os = "macos") { "Resources/share" } else { "share" };
+
+/// The path of this program, also if it was started through a link.
+pub fn program() -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?;
+    // Elsewhere the system has followed links already.
+    if cfg!(target_os = "macos") {
+        path.canonicalize().ok()
+    } else {
+        Some(path)
+    }
+}
+
+/// Let the libraries in an application folder of macOS find their files in it.  Call this before
+/// they are used and other threads start.
+pub fn set_up_libraries() {
+    if !cfg!(target_os = "macos") || crate::conf::is_uninstalled() {
+        return;
+    }
+    let Some(share) = crate::conf::data_dir().parent() else { return };
+    let mut dirs = share.as_os_str().to_owned();
+    dirs.push(":");
+    let others = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
+    dirs.push(others.unwrap_or_else(|| "/usr/local/share:/usr/share".into()));
+    std::env::set_var("XDG_DATA_DIRS", dirs);
+    let loaders = share.with_file_name("loaders.cache");
+    if loaders.exists() {
+        std::env::set_var("GDK_PIXBUF_MODULE_FILE", loaders);
+    }
+}
+
 /// Whether the desktop has a program that shows installed help.
 pub const HAS_HELP: bool = cfg!(not(any(windows, target_os = "macos")));
 

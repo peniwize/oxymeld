@@ -39,9 +39,8 @@ fn dirs() -> &'static Dirs {
     static DIRS: OnceLock<Dirs> = OnceLock::new();
     DIRS.get_or_init(|| {
         // Relative to the program, so that it can be installed anywhere.
-        let share = std::env::current_exe()
-            .ok()
-            .and_then(|exe| Some(exe.parent()?.parent()?.join("share")))
+        let share = crate::platform::program()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join(crate::platform::SHARE)))
             .filter(|share| share.join("oxymeld/styles").is_dir());
         match share {
             Some(share) => Dirs {

@@ -33,6 +33,7 @@ fn main() -> ExitCode {
     // would interfere.  No other thread is running yet.
     std::env::remove_var("GIT_DIR");
     std::env::remove_var("GIT_WORK_TREE");
+    platform::set_up_libraries();
     oxymeld_core::i18n::init(conf::locale_dir());
     set_up_logging();
     if !oxymeld_core::platform::has_display() || adw::init().is_err() {

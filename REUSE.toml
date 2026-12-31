@@ -24,7 +24,7 @@ SPDX-FileCopyrightText = ["2012-2013 Kai Willadsen", "The Meld authors and trans
 SPDX-License-Identifier = "CC-BY-SA-3.0"
 
 [[annotations]]
-path = ["crates/oxymeld/data/help/C/figures/Oxymeld.svg", "crates/oxymeld/data/windows/*.ico", "docs/*.png"]
+path = ["crates/oxymeld/data/help/C/figures/Oxymeld.svg", "crates/oxymeld/data/windows/*.ico", "crates/oxymeld/data/macos/*.icns", "docs/*.png"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 The Oxymeld authors"
 SPDX-License-Identifier = "GPL-2.0-or-later"
