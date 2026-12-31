@@ -1,7 +1,7 @@
 # Oxymeld: root plan
 
-This is the overarching plan.  Read this first when resuming.  Detailed task state is in
-[TASKS.md](TASKS.md); facts found by research (with their evidence) are in [FACTS.md](FACTS.md).
+This is the overarching plan.  The state of the tasks is in [TASKS.md](TASKS.md); facts found by research (with their
+evidence) are in [FACTS.md](FACTS.md).
 
 ## Goals
 
@@ -11,13 +11,11 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 * Faster and more stable, able to handle extremely large files, and with less memory where possible.
 * A drop-in replacement, above all for `git difftool` and `git mergetool`.
 * Behaviour is checked against the original with tests, never assumed.
-* Progress is documented here and in the task list, so that work can be resumed at any time.
 
 ## Name, licence and packages
 
-Oxymeld has its own name and icon.  The "About" dialog says that it is inspired by Meld, with links to Meld and credits for its
-authors.  The command `meld` is an optional link.  There are packages for Ubuntu, Fedora,
-Arch Linux and Flatpak, an installer for Windows and applications for macOS.
+Oxymeld has its own name and icon.  The "About" dialog says that it is inspired by Meld, with links to Meld and credits
+for its authors.  The command `meld` is an optional link.  There are packages for Ubuntu, Fedora, Arch Linux and Flatpak, an installer for Windows and applications for macOS.
 
 Decisions: the copyright notices stay, because the GPL depends on copyright and requires that the notices of the Meld authors
 are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the repository https://github.com/peniwize/oxymeld.
@@ -57,18 +55,18 @@ are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the reposi
 
 ## State
 
-All phases are done (1 to 8 on 2026-12-29, the others on 2026-12-30).  Differences that remain, and those made on purpose, are in
-[DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `OXYMELD` set to
+All phases are done (1 to 8 on 2026-12-29, the others on 2026-12-30).  Differences that remain, and those made on
+purpose, are in [DIFFERENCES.md](DIFFERENCES.md).  To check everything after a change: `tools/test.sh`, then with `OXYMELD` set to
 the release program `tools/scenarios.py`, `tools/command_line.py`, `tools/git_tools.py` and
 `tools/wayland.py`.  Known gaps in what has been
 tested:
 
 * Since the port to GTK 4, pictures are compared by eye and not by the pixel.  Those of the version control view were made
   for git only, not the other systems.
-* The tests draw in software; one picture was compared with OpenGL.  With Vulkan
-  and a card of NVIDIA, 62 starts in a Wayland session without a screen were correct.
+* The tests draw in software; one picture was compared with OpenGL, and Vulkan was tried with one driver only.
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
-* Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
+* Linux: the comparisons with the original ran on Fedora 45 only, and the packages in containers of the other systems;
+  most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).
 * Windows: used by hand in Windows 11 in a virtual machine, not on a real computer.  macOS: used by hand on a
   computer with a processor of Intel and macOS 11, and on one with an M1 and macOS 12, not with a later macOS.
@@ -85,4 +83,4 @@ tested:
 
 ## Version control
 
-Commit each finished and tested step, on `main`.
+Each commit is a finished and tested step.

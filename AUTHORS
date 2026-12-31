@@ -8,7 +8,7 @@ Oxymeld is an independent project.  It is not made, supported or endorsed by the
 It is, however, a derived work of Meld (https://meld.app/, https://gitlab.gnome.org/GNOME/meld): its Rust code
 was written from Meld's Python code, and it contains files of Meld, some of them changed in 2026:
 
-    crates/oxymeld/resources    descriptions of windows, style sheet, icons of actions
+    crates/oxymeld/resources    menus, keyboard shortcuts, style sheet, icons of actions
     crates/oxymeld/data         translations, help, manual, style schemes, settings
     reference/meld-3.24.1       the source of Meld without any change, for tests
 
@@ -53,6 +53,5 @@ Some parts have, in addition, a licence that is compatible with it and whose not
     Unicode-3.0                 Unicode data
     CC-BY-SA-3.0                the help (from Meld)
     CC0-1.0                     metadata for software centres
-    LGPL-2.1-or-later           the library sourceview4
 
 The texts are in the folder LICENSES.  The top of each file says what applies to it, or REUSE.toml does.

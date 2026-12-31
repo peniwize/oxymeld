@@ -16,9 +16,8 @@
 * GTK keeps references to the widgets that had the focus as long as the object of the window exists.  Tests that check
   whether a document is freed must drop the window as well.
 * The colour scheme "classic" of GtkSourceView 5 has pale line numbers, that of version 4 did not (`gutterrendererchunk.rs`).
-* With the Vulkan renderer and the driver of NVIDIA, GTK 4.24 sometimes hangs in Xvfb (in `gdk_vulkan_context_end_frame`), but
-  not in Wayland (62 starts in Weston).
-  `tools/headless.sh` therefore draws in software.
+* With Vulkan and the driver of NVIDIA, GTK 4.24 sometimes hangs in Xvfb (in `gdk_vulkan_context_end_frame`), but not in
+  Wayland (62 starts in Weston).  `tools/headless.sh` therefore draws in software.
 * `xvfb-run` sets only DISPLAY.  In a Wayland session GTK then still uses the user's desktop, so also set
   `GDK_BACKEND=x11` and unset `WAYLAND_DISPLAY`.  `xvfb-run -a` also races when several are started at once.
   Use `tools/headless.sh`, which isolates display, input, D-Bus, clipboard, home directory and settings.
@@ -26,14 +25,13 @@
   class has none until `overscroll-num-lines` changes.  Meld only does the former (except to look up a colour).
 * Run GUI tests with `tools/test.sh oxymeld` (one Xvfb per test, in parallel).
 
-* gtk-rs: `TreeModel::iter_next`/`iter_previous` must not be used (they loop forever in release builds; see
-  `treehelpers` and `clippy.toml`).  `gdk::Window::destroy()` needs `mem::forget`.  `bool::then_some(guard)`
-  evaluates its argument in any case, `then(||...)` does not.
-* `sourceview4::FileSaver`/`FileLoader` hold only weak references to the buffer and the file: keep both until the
+* `bool::then_some(guard)` evaluates its argument in any case, `then(||...)` does not.
+* `FileSaver` and `FileLoader` of GtkSourceView hold only weak references to the buffer and the file: keep both until the
   callback runs, or nothing is saved.
 * `scale(1.0)` in a text tag makes GTK measure a line again without changing it.
 
-## GtkTextView and long texts  [gtktextview.c, gtktextlayout.c of 3.24.52; tools/measure.py]
+## GtkTextView and long texts  [tools/measure.py]
+(Found in gtktextview.c and gtktextlayout.c of GTK 3.24.52; the measures against it are still in the program.)
 * Lines are measured by an idle handler (priority 125; resizing 110, drawing 120, default 200), about 60 us each.
   Until then their height is 0.  Default idle handlers wait for all of them, so the original shows the changes of a
   long file late.  File comparisons therefore run at 122 (`DocImpl::is_urgent`).
@@ -88,4 +86,4 @@
 * `oxymeld-core/tests/matcher_cases.py` generates random cases and the original's answers; 25,200 cases equal.
 * GUI: the same operations in both programs, then states, texts and colours at places are compared.  Pictures are put side by
   side and looked at.
-* Use `dbus-run-session` per instance: both versions own the D-Bus name org.gnome.Meld.
+* Use `dbus-run-session` per instance: the copy of the original for the tests has the same D-Bus name as Oxymeld.

@@ -8,7 +8,7 @@ pkgrel=1
 pkgdesc='Visual diff and merge tool, compatible with Meld'
 arch=(x86_64)
 url=https://github.com/peniwize/oxymeld
-license=('GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND Python-2.0.1 AND Unicode-3.0 AND CC-BY-SA-3.0 AND CC0-1.0 AND MIT AND LGPL-2.1-or-later')
+license=('GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND Python-2.0.1 AND Unicode-3.0 AND CC-BY-SA-3.0 AND CC0-1.0 AND MIT')
 _libraries=('gtk4>=1:4.14' 'gtksourceview5>=5.12' 'libadwaita>=1:1.5')
 makedepends=(cargo gettext itstool glib2-devel "${_libraries[@]}")
 checkdepends=(appstream desktop-file-utils)

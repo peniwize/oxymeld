@@ -17,8 +17,8 @@ change, normally the GPL, version 2 or later.  You keep the copyright; there is 
   `reuse lint` (from <https://reuse.software/>) must succeed.
 * After changing `Cargo.lock`, run `tools/third_party.py`.
 * Code that depends on the operating system belongs into `oxymeld_core::platform`, or, if it needs GLib, into
-  `crates/oxymeld/src/platform.rs` and the folder next to it.  `tools/check_platform.sh` checks this, and that everything compiles for
-  macOS and Windows.
+  `crates/oxymeld/src/platform.rs` and the folder next to it.  `tools/check_platform.sh` checks this, and that everything
+  compiles for macOS and Windows.
 * Please say in the pull request if parts were made with generative AI.  (The first version was, to a large extent.)
 
 [docs/PORTING.md](docs/PORTING.md) has the conventions of the code, and [docs/FACTS.md](docs/FACTS.md) what was found out about

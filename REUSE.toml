@@ -38,7 +38,7 @@ SPDX-License-Identifier = "Python-2.0.1 AND Unicode-3.0"
 path = ["THIRD-PARTY.txt"]
 precedence = "override"
 SPDX-FileCopyrightText = "The authors of the libraries named in the file"
-SPDX-License-Identifier = "MIT AND LGPL-2.1-or-later"
+SPDX-License-Identifier = "MIT"
 
 [[annotations]]
 path = ["*.md", "docs/*.md", "AUTHORS", "Cargo.*", "crates/*/Cargo.toml", "crates/*/tests/**", ".cargo/**",

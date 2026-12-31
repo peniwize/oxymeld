@@ -92,8 +92,8 @@ replaces the options in `.cargo/config.toml`.
     sudo tools/install.sh                              # to /usr/local; see the options at the top of the file
     sudo tools/uninstall.sh
 
-`packaging/build.sh` makes the packages for Ubuntu, Fedora, Arch Linux and Flatpak; `packaging/test.sh` installs and starts them in clean
-containers.
+`packaging/build.sh` makes the packages for Ubuntu, Fedora, Arch Linux and Flatpak; `packaging/test.sh` installs and
+starts them in clean containers.
 
 On Windows, build with [MSYS2](https://www.msys2.org/), and on macOS with [MacPorts](https://www.macports.org/).
 `packaging/windows/build.sh` and `packaging/macos/build.sh` make the installer and the application; at the top, they tell

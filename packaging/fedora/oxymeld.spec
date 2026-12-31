@@ -7,7 +7,7 @@ Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Visual diff and merge tool, compatible with Meld
 # The program, with the libraries in it, and the help; see AUTHORS
-License:        GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND Python-2.0.1 AND Unicode-3.0 AND CC-BY-SA-3.0 AND CC0-1.0 AND MIT AND LGPL-2.1-or-later
+License:        GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND Python-2.0.1 AND Unicode-3.0 AND CC-BY-SA-3.0 AND CC0-1.0 AND MIT
 URL:            https://github.com/peniwize/oxymeld
 Source0:        %{name}-%{version}.tar.xz
 # The libraries: "cargo vendor"
