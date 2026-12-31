@@ -57,10 +57,11 @@ done | xargs pacman -Qqo | sort -u)
     echo "Their source code is at the given places; the licences are in the folder share/licenses."
     echo
     for package in $packages; do
-        read -r _ number <<<"$(pacman -Q "$package")"
-        base=$(pacman -Qi "$package" | sed -n 's/^Base *: //p')
+        # The database of pacman: asking it for every package would take minutes.
+        IFS='|' read -r number base <<<"$(awk -v ORS= '/^%VERSION%/ { getline; print $0 "|" } /^%BASE%/ { getline; print }' \
+            "/var/lib/pacman/local/$package"-[0-9]*/desc)"
         echo "$package $number"
-        echo "    https://repo.msys2.org/mingw/sources/${base:-${package/-ucrt-x86_64/}}-$number.src.tar.zst"
+        echo "    https://repo.msys2.org/mingw/sources/$base-$number.src.tar.zst"
         folder=$root/share/licenses/${package#mingw-w64-ucrt-x86_64-}
         [ ! -d "$folder" ] || { mkdir -p "$stage/share/licenses"; cp -r "$folder" "$stage/share/licenses/"; }
     done
