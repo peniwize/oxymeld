@@ -93,6 +93,18 @@ done
 GDK_PIXBUF_MODULEDIR=$loaders gdk-pixbuf-query-loaders $(grep "^$loaders/" "$work/sources") |
     sed "s,\"$loaders/,\"@executable_path/../Frameworks/,; /^#/d" >"$resources/loaders.cache"
 
+# The fonts of macOS
+cat >"$resources/fonts.conf" <<'END'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+	<dir>/System/Library/Fonts</dir>
+	<dir>/Library/Fonts</dir>
+	<dir>~/Library/Fonts</dir>
+	<cachedir prefix="xdg">fontconfig</cachedir>
+</fontconfig>
+END
+
 # Copy files and folders, given relative to the root of the libraries
 copy() {
     local path

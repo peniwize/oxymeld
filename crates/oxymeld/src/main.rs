@@ -40,6 +40,7 @@ fn main() -> ExitCode {
         eprintln!("Oxymeld requires a display");
         return ExitCode::FAILURE;
     }
+    platform::set_up_clipboard();
     if let Err(error) = set_up() {
         eprintln!("{error}");
         return ExitCode::FAILURE;

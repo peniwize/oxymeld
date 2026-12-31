@@ -21,6 +21,9 @@ use gtk::{gio, glib};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 /// The keyboard shortcut for this system, with "<Primary>" for the usual modifier key.
 pub fn accelerator(accel: &str) -> String {
     let primary = if cfg!(target_os = "macos") { "<Meta>" } else { "<Control>" };
@@ -66,22 +69,61 @@ pub fn program() -> Option<PathBuf> {
     }
 }
 
-/// Let the libraries in an application folder of macOS find their files in it.  Call this before
-/// they are used and other threads start.
+/// What tells the libraries in an application folder of macOS where their files are
+const LIBRARY_FILES: [(&str, &str); 2] =
+    [("GDK_PIXBUF_MODULE_FILE", "loaders.cache"), ("FONTCONFIG_FILE", "fonts.conf")];
+
+/// Prepare the libraries on macOS.  Call this before they are used and other threads start.
 pub fn set_up_libraries() {
+    #[cfg(target_os = "macos")]
+    macos::accept_texts();
     if !cfg!(target_os = "macos") || crate::conf::is_uninstalled() {
         return;
     }
+    add_folders_of_programs();
     let Some(share) = crate::conf::data_dir().parent() else { return };
     let mut dirs = share.as_os_str().to_owned();
     dirs.push(":");
     let others = std::env::var_os("XDG_DATA_DIRS").filter(|dirs| !dirs.is_empty());
     dirs.push(others.unwrap_or_else(|| "/usr/local/share:/usr/share".into()));
     std::env::set_var("XDG_DATA_DIRS", dirs);
-    let loaders = share.with_file_name("loaders.cache");
-    if loaders.exists() {
-        std::env::set_var("GDK_PIXBUF_MODULE_FILE", loaders);
+    for (variable, name) in LIBRARY_FILES {
+        let file = share.with_file_name(name);
+        if file.exists() {
+            std::env::set_var(variable, file);
+        }
     }
+}
+
+/// Find the programs that the user has installed, also if Oxymeld was not started in a terminal:
+/// then macOS only gives the folders of its own programs.
+fn add_folders_of_programs() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    for folder in ["/usr/local/bin", "/opt/homebrew/bin", "/opt/local/bin"].map(PathBuf::from) {
+        if !folders.contains(&folder) && folder.is_dir() {
+            folders.push(folder);
+        }
+    }
+    if let Ok(path) = std::env::join_paths(folders) {
+        std::env::set_var("PATH", path);
+    }
+}
+
+/// Do not let another program use the files of the libraries in the application folder.
+pub fn hide_library_files(command: &mut std::process::Command) {
+    if cfg!(target_os = "macos") && !crate::conf::is_uninstalled() {
+        for (variable, _) in LIBRARY_FILES {
+            command.env_remove(variable);
+        }
+    }
+}
+
+/// Share copied texts with other programs, where GTK does not do it.  Call this after GTK is
+/// initialized.
+pub fn set_up_clipboard() {
+    #[cfg(target_os = "macos")]
+    macos::offer_texts();
 }
 
 /// Whether a file with this content type is a text.

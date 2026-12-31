@@ -21,7 +21,7 @@
 
 use crate::app::{from_text, to_text};
 use crate::misc::{error_dialog, guard};
-use crate::platform::{find_program, is_console_script, is_text};
+use crate::platform::{find_program, hide_library_files, is_console_script, is_text};
 use crate::settings::settings;
 use crate::ui::gtkutil::show_uri;
 use gtk::gio::prelude::*;
@@ -258,6 +258,7 @@ fn launch(command: &[OsString]) -> Result<(), String> {
     if is_console_script(&found) {
         hide_console(&mut command);
     }
+    hide_library_files(&mut command);
     let mut child = command.args(args).spawn().map_err(|error| {
         // The texts of Python
         let text = error.to_string();
