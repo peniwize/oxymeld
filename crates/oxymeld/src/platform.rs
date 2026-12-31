@@ -37,6 +37,21 @@ pub fn is_primary_key(key: gtk::gdk::Key) -> bool {
     }
 }
 
+/// The largest size with which a window should open, if the system does not limit it itself
+pub fn largest_window(window: &gtk::Window) -> Option<(i32, i32)> {
+    // The bar of Windows, and the distance to the edge of the screen
+    const RESERVED: i32 = 100;
+    if !cfg!(windows) {
+        return None;
+    }
+    let monitors = WidgetExt::display(window).monitors();
+    let sizes = monitors.iter::<gtk::gdk::Monitor>().flatten().map(|m| {
+        let area = m.geometry();
+        (area.width(), area.height() - RESERVED)
+    });
+    sizes.max_by_key(|(width, height)| width * height)
+}
+
 /// Whether the desktop has a program that shows installed help.
 pub const HAS_HELP: bool = cfg!(not(any(windows, target_os = "macos")));
 

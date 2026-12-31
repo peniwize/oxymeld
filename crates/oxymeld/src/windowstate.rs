@@ -18,6 +18,7 @@
 
 //! Saves and restores the size of the window; a port of `meld/windowstate.py`.
 
+use crate::platform;
 use crate::settings::load_schema;
 use gtk::gio;
 use gtk::prelude::*;
@@ -42,5 +43,11 @@ pub fn bind(window: &impl IsA<gtk::Window>) {
             let _ = settings.set_int(key, window.property(property));
         }
         settings.bind(key, window.as_ref(), property).flags(flags).build();
+    }
+    if let Some((width, height)) = platform::largest_window(window.as_ref()) {
+        let size = window.default_size();
+        if size.0 > width || size.1 > height {
+            window.set_default_size(size.0.min(width), size.1.min(height));
+        }
     }
 }
