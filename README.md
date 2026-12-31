@@ -30,11 +30,13 @@ that, both have their own.
 * **Flatpak**: `flatpak install --user oxymeld-1.1.0.flatpak`
 * **Windows** 11: start `oxymeld-1.1.0-windows-x86_64.exe`.  It installs for you, or, if you are an administrator and
   choose it, for all users.
-* **macOS** 11 or later, with a processor of Intel: open `oxymeld-1.1.0-macos-x86_64.dmg` and move Oxymeld to the
-  applications.
+* **macOS**: open `oxymeld-1.1.0-macos-arm64.dmg` (Apple processors, macOS 12 or later) or
+  `oxymeld-1.1.0-macos-x86_64.dmg` (Intel processors, macOS 11 or later) and move Oxymeld to the applications.
 * **From source**: see below
 
-The files for Windows and macOS are not signed, so these systems warn before they open them.
+The files for Windows and macOS are not signed.  Windows warns before it opens the installer.  macOS refuses to open
+Oxymeld at first; after that, allow it with "Open Anyway" in the settings for security, as
+[Apple explains](https://support.apple.com/en-us/102445).
 
 ### The command `meld` (optional, on Linux)
 

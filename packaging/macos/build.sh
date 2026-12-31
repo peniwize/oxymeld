@@ -26,7 +26,8 @@
 # these are, and where their source code is; the licences are beside it.  They come from the source code, which is
 # downloaded once to target/pkg/sources.
 # It runs on the processor and the version of macOS that it was made on, or a later version.
-# Set IDENTITY to the name of a certificate to sign it; without one macOS warns when it is opened for the first time.
+# Set IDENTITY to the name of a certificate to sign it; without one macOS refuses to open a
+# downloaded copy until the user allows it in the settings.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ "$(uname)" = Darwin ] || { echo "$0: this needs macOS" >&2; exit 1; }

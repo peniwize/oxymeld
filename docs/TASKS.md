@@ -67,7 +67,8 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] Paths with drive letters and `\` in the version control back ends
 - [x] Build, run and package on Windows (`packaging/windows/build.sh`, `tools/test_native.sh`)
 - [x] Build, run and package on macOS (`packaging/macos/build.sh`, `tools/test_native.sh`)
-- [ ] Try it on a computer with a processor of Apple, and with a current macOS
+- [x] Try it on a computer with a processor of Apple (M1, macOS 12)
+- [ ] Try it with a current macOS
 - [ ] Sign the installer and the application, so that the systems do not warn
 
 ## Phase 8: GTK 4

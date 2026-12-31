@@ -69,8 +69,8 @@ tested:
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).
-* Windows: used by hand in Windows 11 in a virtual machine, not on a real computer.  macOS: used by hand on one computer
-  with a processor of Intel and macOS 11, not with a processor of Apple or a later macOS.  On both, version control was
+* Windows: used by hand in Windows 11 in a virtual machine, not on a real computer.  macOS: used by hand on a
+  computer with a processor of Intel and macOS 11, and on one with an M1 and macOS 12, not with a later macOS.  On both, version control was
   tried with git only, and the comparisons with the original do not run there.
 * The version control test compares with a corrected original; see DIFFERENCES.md.
 
