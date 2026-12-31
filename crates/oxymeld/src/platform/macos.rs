@@ -14,7 +14,7 @@
 // You should have received a copy of the GNU General Public License along with this program.  If not, see
 // <https://www.gnu.org/licenses/>.
 
-//! The clipboard of macOS.
+//! Starting through a link, and the clipboard.
 //!
 //! GTK gives a text the type "text/plain;charset=utf-8", and lets GLib translate that for macOS.
 //! But GLib knows no type of macOS for it, and makes one up that no other program understands: texts
@@ -47,6 +47,17 @@ extern "C" {
 }
 
 const TEXT: &str = "text/plain;charset=utf-8";
+
+/// If the program was started through a link, start it again without.  Otherwise macOS does not see
+/// that it belongs to the application, which has the name for the menu and the settings.
+pub fn follow_link() {
+    use std::os::unix::process::CommandExt;
+    let (Ok(path), Some(program)) = (std::env::current_exe(), super::program()) else { return };
+    if path != program {
+        // This only returns if it fails; then go on as we are.
+        let _ = std::process::Command::new(program).args(std::env::args_os().skip(1)).exec();
+    }
+}
 
 /// `[object message]`
 unsafe fn send(object: Id, message: &CStr) -> Id {

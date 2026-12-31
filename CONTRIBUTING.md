@@ -17,7 +17,7 @@ change, normally the GPL, version 2 or later.  You keep the copyright; there is 
   `reuse lint` (from <https://reuse.software/>) must succeed.
 * After changing `Cargo.lock`, run `tools/third_party.py`.
 * Code that depends on the operating system belongs into `oxymeld_core::platform`, or, if it needs GLib, into
-  `crates/oxymeld/src/platform.rs`.  `tools/check_platform.sh` checks this, and that the parts without GTK compile for
+  `crates/oxymeld/src/platform.rs` and the folder next to it.  `tools/check_platform.sh` checks this, and that everything compiles for
   macOS and Windows.
 * Please say in the pull request if parts were made with generative AI.  (The first version was, to a large extent.)
 
@@ -31,7 +31,7 @@ GTK and Meld.
   is different on Linux, macOS and Windows
 * `crates/oxymeld-vc`: version control systems
 * `crates/pyre`: Python's regular expressions, for text filters
-* `packaging`: packages for Ubuntu, Fedora and Flatpak, and the installer for Windows
+* `packaging`: packages for Ubuntu, Fedora and Flatpak, the installer for Windows and the application for macOS
 * `reference`: Meld 3.24.1
 
 Types keep the names that they have in Meld, such as `MeldWindow`, so that the two are easy to compare.
@@ -51,6 +51,8 @@ put pictures side by side in `target/compare`, which are to be looked at:
 They use a copy of the installed Meld in which only the name is changed (`tools/original.py`).  `OXYMELD` is the program to
 test, by default `target/debug/oxymeld`.  All programs with windows run in `tools/headless.sh`, isolated from the desktop.
 
-On Windows, `tools/test_windows.sh` runs the tests that need neither Meld nor Unix, in the UCRT64 environment of
-[MSYS2](https://www.msys2.org/); the packages that it needs are listed in `packaging/windows/build.sh`, plus
-`mingw-w64-ucrt-x86_64-python-gobject`.
+On Windows and macOS, `tools/test_native.sh` runs the tests that do not need Meld:
+
+* on Windows in the UCRT64 environment of [MSYS2](https://www.msys2.org/), with the packages listed in
+  `packaging/windows/build.sh` and `mingw-w64-ucrt-x86_64-python-gobject`
+* on macOS with the packages listed in `packaging/macos/build.sh` and a current Python (3.14 was used) as `python3`

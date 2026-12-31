@@ -100,7 +100,8 @@ Application
 
 ## Windows and macOS
 
-* Settings are in the registry of Windows (`HKEY_CURRENT_USER\Software\GSettings`) and in the preferences of macOS.
+* Settings are in the registry of Windows (`HKEY_CURRENT_USER\Software\GSettings`) and on macOS in
+  `~/Library/Preferences/io.github.peniwize.Oxymeld.plist`.
 * The help is read on the web.
 * On Windows, `\` in the command for the external editor is a separator in paths, not an escape character, and scripts such
   as `code.cmd` are found.

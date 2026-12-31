@@ -28,9 +28,15 @@ that, both have their own.
 * **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.1.0-1_amd64.deb`
 * **Fedora**: `sudo dnf install ./oxymeld-1.1.0-1.fc45.x86_64.rpm`
 * **Flatpak**: `flatpak install --user oxymeld-1.1.0.flatpak`
+* **Windows** 11: start `oxymeld-1.1.0-windows-x86_64.exe`.  It installs for you, or, if you are an administrator and
+  choose it, for all users.
+* **macOS** 11 or later, with a processor of Intel: open `oxymeld-1.1.0-macos-x86_64.dmg` and move Oxymeld to the
+  applications.
 * **From source**: see below
 
-### The command `meld` (optional)
+The files for Windows and macOS are not signed, so these systems warn before they open them.
+
+### The command `meld` (optional, on Linux)
 
 To use Oxymeld wherever `meld` is called, install the package `oxymeld-meld-link`, which replaces the one of Meld, or use
 the option `--meld-link` when installing from source.
@@ -46,6 +52,9 @@ Git knows how to start Meld; tell it to start Oxymeld instead:
 
 If you have set `mergetool.meld.cmd` or `difftool.meld.cmd`, change the name of the program there.  With Flatpak, the path is
 `~/.local/share/flatpak/exports/bin/io.github.peniwize.Oxymeld`.
+
+On Windows, this works in terminals that were opened after the installation.  On macOS, use the path
+`/Applications/Oxymeld.app/Contents/MacOS/oxymeld`.
 
 The Flatpak version contains Git, but no other version control system, and it does not take over the settings of Meld.
 
@@ -66,6 +75,10 @@ replaces the options in `.cargo/config.toml`.
 
 `packaging/build.sh` makes the packages for Ubuntu, Fedora and Flatpak; `packaging/test.sh` installs and starts them in clean
 containers.
+
+On Windows, build with [MSYS2](https://www.msys2.org/), and on macOS with [MacPorts](https://www.macports.org/).
+`packaging/windows/build.sh` and `packaging/macos/build.sh` make the installer and the application; at the top, they tell
+which packages they need.
 
 ## Contributing
 

@@ -21,7 +21,8 @@ GTK does instead of assuming it.  Never edit `reference/`.  Read `docs/FACTS.md`
 * Long work runs as a coroutine on the document's scheduler (`Scheduler::add_coroutine`, `pause(Step::Status(..))`),
   or on a worker thread, so that the window stays responsive also with very many or very large files.
 * No `std::os`, `libc` or `cfg` for an operating system outside of the platform modules (`oxymeld_core::platform`,
-  `oxymeld/src/platform.rs`).  `platform/unix.rs` and `platform/windows.rs` have the same functions.
+  `oxymeld/src/platform.rs`).  In the first, `platform/unix.rs` and `platform/windows.rs` have the
+  same functions.
 * Missing C functions go to `ui/gtkutil.rs`.  Texts for the user go through `tr`/`ntr` with the original's strings.
 * Simple code: no speculative options, no dead code.  `cargo clippy` without warnings.
 

@@ -76,7 +76,10 @@ const LIBRARY_FILES: [(&str, &str); 2] =
 /// Prepare the libraries on macOS.  Call this before they are used and other threads start.
 pub fn set_up_libraries() {
     #[cfg(target_os = "macos")]
-    macos::accept_texts();
+    {
+        macos::follow_link();
+        macos::accept_texts();
+    }
     if !cfg!(target_os = "macos") || crate::conf::is_uninstalled() {
         return;
     }

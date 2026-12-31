@@ -64,8 +64,11 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 ## Phase 7: platform module
 - [x] `oxymeld_core::platform` (Unix, Windows) and `oxymeld/src/platform.rs`; `tools/check_platform.sh` type-checks
       `oxymeld-core` and `oxymeld-vc` for macOS and Windows; all tests, command line and git comparisons as before
-- [ ] Paths with drive letters and `\` in the version control back ends
-- [ ] Build, run and package on macOS and Windows
+- [x] Paths with drive letters and `\` in the version control back ends
+- [x] Build, run and package on Windows (`packaging/windows/build.sh`, `tools/test_native.sh`)
+- [x] Build, run and package on macOS (`packaging/macos/build.sh`, `tools/test_native.sh`)
+- [ ] Try it on a computer with a processor of Apple, and with a current macOS
+- [ ] Sign the installer and the application, so that the systems do not warn
 
 ## Phase 8: GTK 4
 The entries above about pixels that are equal and Ubuntu 22.04 are about version 1.0.0 with GTK 3.

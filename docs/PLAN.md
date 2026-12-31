@@ -69,8 +69,9 @@ tested:
 * Pushing was not tried from the real window, and conflicts were not tested with Darcs.
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).
-* macOS and Windows: `tools/check_platform.sh` compiles `oxymeld-core` and `oxymeld-vc` for them, but nothing has been
-  linked or run there.  The version control back ends still expect `/` in paths, so drive letters and `\` do not work.
+* Windows: used by hand in Windows 11 in a virtual machine, not on a real computer.  macOS: used by hand on one computer
+  with a processor of Intel and macOS 11, not with a processor of Apple or a later macOS.  On both, version control was
+  tried with git only, and the comparisons with the original do not run there.
 * The version control test compares with a corrected original; see DIFFERENCES.md.
 
 ## Running tests beside other work

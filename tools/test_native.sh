@@ -15,17 +15,20 @@
 # You should have received a copy of the GNU General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 
-# Build and run the tests that work on Windows, in the UCRT64 environment of MSYS2.
+# Build and run the tests that work on Windows (in the UCRT64 environment of MSYS2) and macOS.
 #
-# The others compare with Meld or need Unix: run them on Linux with tools/test.sh.  Some tests open windows, so
-# this needs a desktop: an SSH session does not have one.
+# The others compare with Meld: run them on Linux with tools/test.sh.  Some tests open windows, so this needs a
+# desktop: an SSH session on Windows does not have one.
 cd "$(dirname "$0")/.." || exit 1
 data=$(mktemp -d) || exit 1
 trap 'rm -rf "$data"' EXIT
-XDG_DATA_HOME=$(cygpath -m "$data/data")
-XDG_CONFIG_HOME=$(cygpath -m "$data/config")
-XDG_CACHE_HOME=$(cygpath -m "$data/cache")
-export XDG_DATA_HOME XDG_CONFIG_HOME XDG_CACHE_HOME GSETTINGS_BACKEND=memory MELD_HEADLESS=1
+folder=$data
+case $(uname) in
+    Darwin) LIBRARY_PATH=$(pkg-config --variable=libdir gtk4)${LIBRARY_PATH:+:$LIBRARY_PATH} && export LIBRARY_PATH ;;
+    *) folder=$(cygpath -m "$data") ;;
+esac
+export XDG_DATA_HOME="$folder/data" XDG_CONFIG_HOME="$folder/config" XDG_CACHE_HOME="$folder/cache"
+export GSETTINGS_BACKEND=memory MELD_HEADLESS=1
 failed=0
 run() {
     cargo test --locked "$@" || failed=1
