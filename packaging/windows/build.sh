@@ -72,7 +72,7 @@ strip --strip-unneeded "$stage"/bin/*.{dll,exe}
 
 # What the uninstaller deletes: only these files, and folders if nothing else is in them
 cd "$stage"
-find . -type f | LC_ALL=C sort | sed 's,^\./,,; s,/,\\,g; s,.*,Delete "$INSTDIR\\&",' >"$work/uninstall.nsh"
+find . -type f | LC_ALL=C sort | sed 's,^\./,,; s,/,\\,g; s,.*,!insertmacro remove "&",' >"$work/uninstall.nsh"
 find . -mindepth 1 -type d | LC_ALL=C sort -r | sed 's,^\./,,; s,/,\\,g; s,.*,RMDir "$INSTDIR\\&",' >>"$work/uninstall.nsh"
 size=$(du -sk . | cut -f1)
 cd - >/dev/null

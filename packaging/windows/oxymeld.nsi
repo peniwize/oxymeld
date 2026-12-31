@@ -114,6 +114,18 @@ SectionEnd
     !insertmacro MUI_DESCRIPTION_TEXT ${path} "Terminals and tools such as Git find the program by its name"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
+; Delete a file of the program, or move it away if it is in use: the D-Bus server of GLib, which Oxymeld has started,
+; runs a while longer.  It must not be stopped, because other programs may use it.
+!macro remove FILE
+    ClearErrors
+    Delete "$INSTDIR\${FILE}"
+    ${If} ${Errors}
+        GetTempFileName $1
+        Delete "$1"
+        Rename "$INSTDIR\${FILE}" "$1"
+    ${EndIf}
+!macroend
+
 Section "Uninstall"
     !insertmacro remember_scope
     ; The program cannot be deleted while it runs.
