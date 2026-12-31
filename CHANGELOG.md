@@ -1,9 +1,13 @@
 # Changes
 
-## Unreleased
+## 1.2.0 (2026-12-30)
 
-* Oxymeld runs on Windows 11, with an installer that contains everything it needs.
-* Oxymeld runs on macOS, as an application that contains everything it needs.
+Oxymeld runs on Windows and macOS.  On Linux, nothing changes in the program.
+
+* There is an installer for Windows 11, which contains everything that is needed.
+* There are applications for macOS, for processors of Apple and of Intel, which contain everything that is needed.
+* There is a package for Arch Linux.
+* The list of checksums of a release, `SHA256SUMS`, is signed.  The README tells how to check a download.
 
 ## 1.1.0 (2026-12-30)
 

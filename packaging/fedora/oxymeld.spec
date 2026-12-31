@@ -3,7 +3,7 @@
 %global debug_package %{nil}
 
 Name:           oxymeld
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Visual diff and merge tool, compatible with Meld
 # The program, with the libraries in it, and the help; see AUTHORS
@@ -84,6 +84,9 @@ appstreamcli validate --no-net %{buildroot}%{_metainfodir}/%{id}.metainfo.xml
 %{_mandir}/man1/meld.1*
 
 %changelog
+* Wed Dec 30 2026 Matt Ervin <oxymeld@impsoftware.org> - 1.2.0-1
+- Oxymeld runs on Windows and macOS, too; nothing changes on Linux
+
 * Wed Dec 30 2026 Matt Ervin <oxymeld@impsoftware.org> - 1.1.0-1
 - The user interface uses GTK 4, libadwaita and GtkSourceView 5
 

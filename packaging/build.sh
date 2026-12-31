@@ -15,11 +15,12 @@
 # You should have received a copy of the GNU General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 
-# Make packages of the committed state, in the folder dist: packaging/build.sh [source|deb|rpm|flatpak]...
+# Make packages of the committed state, in the folder dist: packaging/build.sh [source|deb|rpm|arch|flatpak]...
 #
 # source    the source code, and that of the libraries (which have to be published together with the packages)
 # deb       for Ubuntu 24.04 and later; built in a container with Ubuntu 24.04
 # rpm       for Fedora; built in a container for each of $FEDORA (default: "44 45")
+# arch      for Arch Linux, and the files for the Arch User Repository in dist/aur; built in a container
 # flatpak   a file that can be installed anywhere with Flatpak; needs org.flatpak.Builder from Flathub
 # Without arguments, all are made side by side.  Containers are run by podman.
 set -euo pipefail
@@ -72,6 +73,28 @@ cp ~/rpmbuild/RPMS/*/*.rpm ~/rpmbuild/SRPMS/*.rpm /dist/
 IN
 }
 
+make_arch() {
+    $container -i docker.io/library/archlinux:latest bash -euo pipefail -s "$name" <<'IN'
+pacman -Syu --noconfirm --needed base-devel pacman-contrib >/dev/null
+useradd -m build
+mkdir /build
+tar -xOf "/dist/$1.tar.xz" "$1/packaging/arch/PKGBUILD" >/build/PKGBUILD
+# With these beside it, nothing is downloaded from the release, which does not exist yet.
+cp "/dist/$1.tar.xz" "/dist/$1-vendor.tar.xz" /build/
+chown -R build /build
+cd /build
+export HOME=/home/build
+(source ./PKGBUILD && pacman -S --noconfirm --needed --asdeps "${makedepends[@]%%[<>=]*}" "${checkdepends[@]}") >/dev/null
+# makepkg refuses to run as root.
+runuser -u build -- updpkgsums
+runuser -u build -- makepkg
+mkdir -p /dist/aur
+cp PKGBUILD /dist/aur/
+runuser -u build -- makepkg --printsrcinfo >/dist/aur/.SRCINFO
+cp ./*.pkg.tar.zst /dist/
+IN
+}
+
 make_flatpak() {
     local work=$PWD/target/pkg/flatpak id=io.github.peniwize.Oxymeld other=()
     mkdir -p "$work"
@@ -89,7 +112,7 @@ make_flatpak() {
         "$work/repo" "$dist/$name.flatpak" "$id"
 }
 
-[ $# -gt 0 ] || set -- source deb rpm flatpak
+[ $# -gt 0 ] || set -- source deb rpm arch flatpak
 status=0 jobs=()
 start() {
     echo "$*: see dist/$1${2:+-$2}.log"
@@ -100,9 +123,9 @@ case " $* " in *' source '*) make_source ;; esac
 for kind in "$@"; do
     case $kind in
         source) ;;
-        deb|flatpak) start "$kind" ;;
+        deb|arch|flatpak) start "$kind" ;;
         rpm) for release in ${FEDORA:-44 45}; do start rpm "$release"; done ;;
-        *) echo "usage: $0 [source|deb|rpm|flatpak]..." >&2; exit 2 ;;
+        *) echo "usage: $0 [source|deb|rpm|arch|flatpak]..." >&2; exit 2 ;;
     esac
 done
 for job in ${jobs[@]+"${jobs[@]}"}; do

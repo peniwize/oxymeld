@@ -25,18 +25,35 @@ are corrected, and other differences, are listed in [docs/DIFFERENCES.md](docs/D
 Oxymeld and Meld can be installed at the same time.  At its first start, Oxymeld takes over the settings of Meld; after
 that, both have their own.
 
-* **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.1.0-1_amd64.deb`
-* **Fedora**: `sudo dnf install ./oxymeld-1.1.0-1.fc45.x86_64.rpm`
-* **Flatpak**: `flatpak install --user oxymeld-1.1.0.flatpak`
-* **Windows** 11: start `oxymeld-1.1.0-windows-x86_64.exe`.  It installs for you, or, if you are an administrator and
+* **Ubuntu** 24.04 or later: `sudo apt install ./oxymeld_1.2.0-1_amd64.deb`
+* **Fedora**: `sudo dnf install ./oxymeld-1.2.0-1.fc45.x86_64.rpm`
+* **Arch Linux**: `sudo pacman -U ./oxymeld-1.2.0-1-x86_64.pkg.tar.zst`
+* **Flatpak**: `flatpak install --user oxymeld-1.2.0.flatpak`
+* **Windows** 11: start `oxymeld-1.2.0-windows-x86_64.exe`.  It installs for you, or, if you are an administrator and
   choose it, for all users.
-* **macOS**: open `oxymeld-1.1.0-macos-arm64.dmg` (Apple processors, macOS 12 or later) or
-  `oxymeld-1.1.0-macos-x86_64.dmg` (Intel processors, macOS 11 or later) and move Oxymeld to the applications.
+* **macOS**: open `oxymeld-1.2.0-macos-arm64.dmg` (Apple processors, macOS 12 or later) or
+  `oxymeld-1.2.0-macos-x86_64.dmg` (Intel processors, macOS 11 or later) and move Oxymeld to the applications.
 * **From source**: see below
 
-The files for Windows and macOS are not signed.  Windows warns before it opens the installer.  macOS refuses to open
+The programs for Windows and macOS are not signed.  Windows warns before it opens the installer.  macOS refuses to open
 Oxymeld at first; after that, allow it with "Open Anyway" in the settings for security, as
 [Apple explains](https://support.apple.com/en-us/102445).
+
+### Check the download (optional)
+
+Each release has a list of checksums, `SHA256SUMS`, and since 1.2.0 its signature, `SHA256SUMS.sig`.  Download both into
+the folder with the package, together with the public key of Oxymeld,
+[oxymeld-release-key.signers](packaging/oxymeld-release-key.signers).  In a terminal in this folder (on Windows the
+Command Prompt, not PowerShell), first check that the list is genuine:
+
+    ssh-keygen -Y verify -f oxymeld-release-key.signers -I oxymeld -n file -s SHA256SUMS.sig < SHA256SUMS
+
+This must answer `Good "file" signature for oxymeld with ED25519 key SHA256:eJdVRbrcvE0GCzyhAcC2RHKRrKuBMloWMrS5FtzBgZ4`.
+Then compare the package with the list:
+
+* **Linux**: `sha256sum --check --ignore-missing SHA256SUMS`
+* **macOS**: `shasum -a 256 --check --ignore-missing SHA256SUMS`
+* **Windows**: `certutil -hashfile oxymeld-1.2.0-windows-x86_64.exe SHA256` must show the same checksum as the list.
 
 ### The command `meld` (optional, on Linux)
 
@@ -75,7 +92,7 @@ replaces the options in `.cargo/config.toml`.
     sudo tools/install.sh                              # to /usr/local; see the options at the top of the file
     sudo tools/uninstall.sh
 
-`packaging/build.sh` makes the packages for Ubuntu, Fedora and Flatpak; `packaging/test.sh` installs and starts them in clean
+`packaging/build.sh` makes the packages for Ubuntu, Fedora, Arch Linux and Flatpak; `packaging/test.sh` installs and starts them in clean
 containers.
 
 On Windows, build with [MSYS2](https://www.msys2.org/), and on macOS with [MacPorts](https://www.macports.org/).

@@ -493,7 +493,7 @@ dependencies = [
 
 [[package]]
 name = "oxymeld"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glib-unix",
  "gtk4",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "oxymeld-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "libc",
  "serde_json",
@@ -519,7 +519,7 @@ dependencies = [
 
 [[package]]
 name = "oxymeld-vc"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "glib",
  "oxymeld-core",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "pyre"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "log",
  "memchr",

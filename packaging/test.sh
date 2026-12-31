@@ -15,7 +15,7 @@
 # You should have received a copy of the GNU General Public License along with this program.  If not, see
 # <https://www.gnu.org/licenses/>.
 
-# Install the packages from the folder dist in clean containers, and use them: packaging/test.sh [deb|rpm|flatpak]...
+# Install the packages from the folder dist in clean containers, and use them: packaging/test.sh [deb|rpm|arch|flatpak]...
 #
 # Checks: installing, the version, a window with a comparison, git mergetool, translations, the files that the desktop
 # needs, `oxymeld-meld-link` in the place of Meld, installing beside Meld, and removing.
@@ -94,6 +94,23 @@ echo "rpm on Fedora $1: ok"
 IN
 }
 
+test_arch() {
+    $container docker.io/library/archlinux:latest bash -s <<IN
+# Containers leave out translations and documentation.
+sed -i /^NoExtract/d /etc/pacman.conf
+pacman -Syu --noconfirm --needed xorg-server-xvfb xorg-xauth dbus git >/dev/null 2>&1
+pacman -U --noconfirm /dist/oxymeld-${version}-1-x86_64.pkg.tar.zst >/tmp/install 2>&1 || { cat /tmp/install; exit 1; }
+$checks
+pacman -S --noconfirm meld >/dev/null 2>&1 && [ -e /usr/bin/oxymeld ] || fail "beside Meld"
+yes | pacman -U /dist/oxymeld-meld-link-${version}-1-any.pkg.tar.zst >/dev/null 2>&1 || fail "link"
+[ "\$(xvfb-run -a meld --version 2>/dev/null | tail -n 1)" = "meld 3.24.1 (Oxymeld ${version})" ] || fail "meld --version"
+[ -e /usr/share/man/man1/meld.1.gz ] || fail "manual"
+pacman -Rs --noconfirm oxymeld-meld-link oxymeld >/dev/null 2>&1
+left=\$(find /usr/bin /usr/share -iname '*oxymeld*'); [ -z "\$left" ] || fail "left: \$left"
+echo "Arch: ok"
+IN
+}
+
 # In an installation of its own, so that nothing changes for the user
 test_flatpak() {
     local id=io.github.peniwize.Oxymeld folder
@@ -125,14 +142,15 @@ IN
     echo "flatpak: ok"
 }
 
-[ $# -gt 0 ] || set -- deb rpm flatpak
+[ $# -gt 0 ] || set -- deb rpm arch flatpak
 jobs=() status=0
 for kind in "$@"; do
     case $kind in
         deb) for release in ${UBUNTU:-24.04 26.04}; do test_deb "$release" & jobs+=($!); done ;;
         rpm) for release in ${FEDORA:-44 45}; do test_rpm "$release" & jobs+=($!); done ;;
+        arch) test_arch & jobs+=($!) ;;
         flatpak) test_flatpak & jobs+=($!) ;;
-        *) echo "usage: $0 [deb|rpm|flatpak]..." >&2; exit 2 ;;
+        *) echo "usage: $0 [deb|rpm|arch|flatpak]..." >&2; exit 2 ;;
     esac
 done
 for job in "${jobs[@]}"; do wait "$job" || status=1; done

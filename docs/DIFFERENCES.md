@@ -11,7 +11,7 @@ version.
 * The program `gsettings` of older systems (seen with GLib 2.80 in Ubuntu 24.04) lists the settings of Oxymeld, but only
   gets them with the name `io.github.peniwize.Oxymeld.Keys:/io/github/peniwize/Oxymeld/`.
 * Started through a link called `meld`, it uses this name in its messages, and `--version` prints
-  `meld 3.24.1 (Oxymeld 1.1.0)`.
+  `meld 3.24.1 (Oxymeld 1.2.0)`.
 
 ## User interface: GTK 4 instead of GTK 3
 

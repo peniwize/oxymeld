@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/oxymeld-core", "crates/pyre", "crates/oxymeld-vc", "crates/oxymeld"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 rust-version = "1.92"

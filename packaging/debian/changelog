@@ -1,3 +1,9 @@
+oxymeld (1.2.0-1) unstable; urgency=medium
+
+  * Oxymeld runs on Windows and macOS, too; nothing changes on Linux.
+
+ -- Matt Ervin <oxymeld@impsoftware.org>  Wed, 30 Dec 2026 18:00:00 +0000
+
 oxymeld (1.1.0-1) unstable; urgency=medium
 
   * The user interface uses GTK 4, libadwaita and GtkSourceView 5.

@@ -40,7 +40,7 @@ modules:
       - tools/install.sh --no-build --prefix /app
     sources:
       - type: archive
-        path: ../../dist/oxymeld-1.1.0.tar.xz
+        path: ../../dist/oxymeld-1.2.0.tar.xz
       - type: archive
-        path: ../../dist/oxymeld-1.1.0-vendor.tar.xz
+        path: ../../dist/oxymeld-1.2.0-vendor.tar.xz
         strip-components: 0

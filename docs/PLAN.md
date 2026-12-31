@@ -16,7 +16,8 @@ This is the overarching plan.  Read this first when resuming.  Detailed task sta
 ## Name, licence and packages
 
 Oxymeld has its own name and icon.  The "About" dialog says that it is inspired by Meld, with links to Meld and credits for its
-authors.  The command `meld` is an optional link.  There are packages for Ubuntu, Fedora and Flatpak.
+authors.  The command `meld` is an optional link.  There are packages for Ubuntu, Fedora,
+Arch Linux and Flatpak, an installer for Windows and applications for macOS.
 
 Decisions: the copyright notices stay, because the GPL depends on copyright and requires that the notices of the Meld authors
 are kept.  The application ID `io.github.peniwize.Oxymeld` belongs to the repository https://github.com/peniwize/oxymeld.
@@ -70,8 +71,10 @@ tested:
 * Only on Fedora 45; most of it with X11, and the main situations with Wayland (`tools/wayland.py`, in Weston, not
   KWin or Mutter).
 * Windows: used by hand in Windows 11 in a virtual machine, not on a real computer.  macOS: used by hand on a
-  computer with a processor of Intel and macOS 11, and on one with an M1 and macOS 12, not with a later macOS.  On both, version control was
-  tried with git only, and the comparisons with the original do not run there.
+  computer with a processor of Intel and macOS 11, and on one with an M1 and macOS 12, not with a later macOS.
+  On both, version control was tried with git only, and the comparisons with the original do not run there.
+* Arch Linux: the package was used in a container only.  Arch replaces its libraries all the time, so the package of a
+  release can stop working after an update; one that is built on the computer itself, from `dist/aur`, does not.
 * The version control test compares with a corrected original; see DIFFERENCES.md.
 
 ## Running tests beside other work

@@ -1,0 +1,53 @@
+# Maintainer: Matt Ervin <oxymeld at impsoftware dot org>
+
+# For the Arch User Repository: packaging/build.sh puts a copy with the checksums, and .SRCINFO, into dist/aur.
+pkgbase=oxymeld
+pkgname=(oxymeld oxymeld-meld-link)
+pkgver=1.2.0
+pkgrel=1
+pkgdesc='Visual diff and merge tool, compatible with Meld'
+arch=(x86_64)
+url=https://github.com/peniwize/oxymeld
+license=('GPL-2.0-or-later AND BSD-2-Clause AND BSD-3-Clause AND Python-2.0.1 AND Unicode-3.0 AND CC-BY-SA-3.0 AND CC0-1.0 AND MIT AND LGPL-2.1-or-later')
+_libraries=('gtk4>=1:4.14' 'gtksourceview5>=5.12' 'libadwaita>=1:1.5')
+makedepends=(cargo gettext itstool glib2-devel "${_libraries[@]}")
+checkdepends=(appstream desktop-file-utils)
+# The program uses the options of the project for optimisation.
+options=(!lto !debug)
+source=("$url/releases/download/v$pkgver/oxymeld-$pkgver.tar.xz"
+        "$url/releases/download/v$pkgver/oxymeld-$pkgver-vendor.tar.xz")
+sha256sums=(SKIP
+            SKIP)
+
+build() {
+    cd "oxymeld-$pkgver"
+    export RUSTFLAGS="-C link-arg=-Wl,-z,relro,-z,now --remap-path-prefix=$srcdir=/usr/src"
+    cargo build --release --locked --offline -p oxymeld \
+        --config 'source.crates-io.replace-with="vendored"' --config "source.vendored.directory=\"$srcdir/vendor\""
+}
+
+check() {
+    cd "oxymeld-$pkgver"
+    tools/install.sh --no-build --prefix /usr --destdir "$srcdir/check"
+    desktop-file-validate "$srcdir"/check/usr/share/applications/*.desktop
+    appstreamcli validate --no-net "$srcdir"/check/usr/share/metainfo/*.xml
+}
+
+package_oxymeld() {
+    depends=("${_libraries[@]}" cairo gdk-pixbuf2 glib2 glibc graphene hicolor-icon-theme libgcc pango)
+    optdepends=('git: to compare working copies' 'yelp: to read the help')
+    cd "oxymeld-$pkgver"
+    tools/install.sh --no-build --prefix /usr --destdir "$pkgdir"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/oxymeld" LICENSES/*.txt THIRD-PARTY.txt AUTHORS
+}
+
+package_oxymeld-meld-link() {
+    pkgdesc='Use Oxymeld as "meld"'
+    arch=(any)
+    depends=("oxymeld>=$pkgver")
+    provides=(meld=3.24.1)
+    conflicts=(meld)
+    install -d "$pkgdir"/usr/{bin,share/man/man1}
+    ln -s oxymeld "$pkgdir/usr/bin/meld"
+    ln -s oxymeld.1.gz "$pkgdir/usr/share/man/man1/meld.1.gz"
+}

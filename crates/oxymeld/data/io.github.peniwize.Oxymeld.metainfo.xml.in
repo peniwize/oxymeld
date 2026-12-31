@@ -45,6 +45,14 @@
   <translation type="gettext">oxymeld</translation>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release date="2026-12-30" version="1.2.0">
+      <description>
+        <p>
+          Oxymeld runs on Windows and macOS, too.  On Linux, nothing changes in the
+          program.
+        </p>
+      </description>
+    </release>
     <release date="2026-12-30" version="1.1.0">
       <description>
         <p>

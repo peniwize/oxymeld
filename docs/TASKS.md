@@ -69,6 +69,8 @@ Status: `[ ]` open, `[~]` in progress, `[x]` done **and verified**.
 - [x] Build, run and package on macOS (`packaging/macos/build.sh`, `tools/test_native.sh`)
 - [x] Try it on a computer with a processor of Apple (M1, macOS 12)
 - [ ] Try it with a current macOS
+- [x] Package for Arch Linux (`packaging/arch`, `packaging/test.sh arch`); signed checksums (`packaging/sign.sh`)
+- [ ] Publish it in the Arch User Repository, with the files in `dist/aur`, when the repository is public
 - [ ] Sign the installer and the application, so that the systems do not warn
 
 ## Phase 8: GTK 4

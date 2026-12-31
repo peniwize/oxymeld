@@ -31,7 +31,7 @@ GTK and Meld.
   is different on Linux, macOS and Windows
 * `crates/oxymeld-vc`: version control systems
 * `crates/pyre`: Python's regular expressions, for text filters
-* `packaging`: packages for Ubuntu, Fedora and Flatpak, the installer for Windows and the application for macOS
+* `packaging`: packages for Ubuntu, Fedora, Arch Linux and Flatpak, the installer for Windows and the application for macOS
 * `reference`: Meld 3.24.1
 
 Types keep the names that they have in Meld, such as `MeldWindow`, so that the two are easy to compare.
